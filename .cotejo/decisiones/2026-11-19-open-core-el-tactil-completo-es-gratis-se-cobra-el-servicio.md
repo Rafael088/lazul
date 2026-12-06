@@ -2,9 +2,10 @@
 id: dec-0j4m
 fecha: 2026-11-19
 temas: [negocio, licencia, privacidad, multidispositivo]
-estado: aceptada
+estado: reemplazada
 autor: agente (decidido por el dueño, 19-nov)
 aceptada_el: 2026-11-19
+reemplazada_por: dec-gsbj
 ---
 # Open core: el táctil completo es gratis; se cobra el servicio multidispositivo
 
