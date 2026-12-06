@@ -13,10 +13,12 @@ Viene para Linux x86_64/aarch64, Windows x64/arm64 y macOS arm64. `go/` la llama
 cabecera mínima `go/mp.h` (copiada de las estructuras ctypes del paquete).
 
 - Solo depende de libc, libEGL y libGLESv2: no necesita la NVIDIA con el delegado CPU.
-- Pesa 125 MB sin comprimir (trae todas las tareas).
-- Red: trae la URL de telemetría `play.googleapis.com/log`, pero en 30 s de uso desde Go el
-  proceso no abrió ningún socket (06-dic, `ss` cada 0,5 s). Volver a comprobarlo en una sesión
-  larga antes de llevarlo a la app: el video y los puntos nunca salen del equipo.
+- Peso: 131 MB tal cual, 100 MB con `strip --strip-unneeded`, 26–29 MB comprimida (xz / zstd -19)
+  dentro de un instalador. Trae todas las tareas de MediaPipe.
+- Red: trae la URL de telemetría `play.googleapis.com/log`, pero desde Go no abrió ningún socket
+  ni en 30 s ni en 10 min seguidos sobre el clip (06-dic, 1.145 muestras de `/proc/PID/fd` y `ss`
+  cada 0,5 s). En la app conviene dejar una prueba que lo vigile: el video y los puntos nunca
+  salen del equipo.
 
 ## Preparar
 
@@ -74,3 +76,9 @@ Lectura:
 
 Lo que falta para decidir el cambio: probarlo en Windows (la misma librería viene para win_amd64),
 vigilar la red en una sesión larga y medir el peso del instalador (125 MB sin comprimir).
+
+## Sesión larga (06-dic)
+
+10 min seguidos sobre el clip con mano: 18.001 cuadros a 30 fps, CPU 56,3 % (mano 15 ms de media).
+Es más alto que las corridas de 45 s porque mientras tanto se comprimía la librería con xz y zstd
+en el mismo equipo: vale para la red, no como cifra de CPU.
