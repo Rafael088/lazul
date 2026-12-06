@@ -42,5 +42,35 @@ igual que la app). CPU = este proceso + ffmpeg, en % de un núcleo.
 | Python, delegado GPU | 58 % |
 | Go y Python, solo mano, mismo clip | 50 % |
 
-Falta lo que decide: con la mano dentro del panel (la app gastaba 104 % sin navegador y
-116–122 % con Zen y un video).
+## Con la mano (06-dic, PC Linux i5-11300H, mismo día y misma luz)
+
+En vivo, la persona moviendo la mano como en el panel. App = `./dev app` (master ff4f627, NVIDIA),
+muestras «panel sí, mano sí» de `analizar-cpu.py`. Nativo = `medir.py` con mano + Pose cada 3, delegado CPU.
+
+| Condición | App actual | Nativo |
+|---|---|---|
+| Sin navegador | 105,7 % · 29,8 fps (49 muestras, 39 sobre 100 %) | **48,9 %** · 30,0 fps (mano en 55 % de los cuadros) |
+| Zen + video de YouTube | 101,7 % · 29,8 fps (34 muestras) | **52,8 %** · 30,0 fps (mano en 99,5 %) |
+
+Sobre el clip `clips/mano-siempre.mkv` (60 s, mano en todos los cuadros; no se versiona), 45 s cada una:
+
+| Variante | CPU | Mano ms (p95) |
+|---|---|---|
+| Go, solo mano | 32,6 % | 8,5 (9,4) |
+| Go, XNNPACK forzado | 36,9 % | 9,5 (16,0) |
+| Go, `num_hands` 2 | 63,7 % | 18,9 (29,3) |
+| Python, solo mano | 39,1 % | 10,2 (17,9) |
+| Python, mano + Pose cada 3 | 73,6 % | 14,8 (27,6) |
+
+Lectura:
+- El nativo gasta la mitad que la app con la mano en el panel, a 30 fps, **sin NVIDIA** y sin que
+  el navegador abierto lo empeore. Cumpliría el criterio 5 (menos de un núcleo) con margen.
+- La Pose pesa: entre 15 y 35 puntos según la corrida. La app ya la corre cada ~6 cuadros; en el
+  nativo también conviene espaciarla.
+- Seguir una sola mano y buscar la segunda de vez en cuando (como la app hoy) sigue siendo
+  necesario: `num_hands` 2 casi duplica el costo.
+- Hay ruido entre corridas (Go 32,6 % y Python 39,1 % con la misma tarea): comparar dentro de la
+  misma sesión.
+
+Lo que falta para decidir el cambio: probarlo en Windows (la misma librería viene para win_amd64),
+vigilar la red en una sesión larga y medir el peso del instalador (125 MB sin comprimir).
