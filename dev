@@ -110,6 +110,18 @@ ts_check() {
 	(cd proto/ts && { [ -d node_modules ] || npm ci --silent --no-audit --no-fund; } && npx --no-install tsc --noEmit -p . && node --no-warnings --test --test-reporter=dot prueba.test.ts)
 }
 
+# Pruebas de desktop/app: módulo aparte (Wails, cgo, GTK y WebKitGTK 4.1 en Linux).
+# Corren sin cámara, sin escritorio y sin los vendor de MediaPipe.
+app_libs_linux() { pkg-config --exists gtk+-3.0 webkit2gtk-4.1 gtk-layer-shell-0 2>/dev/null; }
+
+app_test() {
+	if [ "$(go env GOOS)" = windows ]; then
+		(cd desktop/app && CGO_ENABLED=0 go vet -tags desktop,production ./... && CGO_ENABLED=0 go_test -tags desktop,production ./...)
+	else
+		(cd desktop/app && go vet -tags desktop,production,webkit2_41 ./... && go_test -tags desktop,production,webkit2_41 ./...)
+	fi
+}
+
 pista_check() {
 	node --check pista/pista.mjs && node --check desktop/app/frontend/app.js &&
 		node --test pista/pista.test.mjs desktop/app/frontend/rendimiento.test.mjs desktop/app/frontend/seguimiento.test.mjs
@@ -122,6 +134,14 @@ cmd_check() {
 	paso compilar go build ./... || fallo=1
 	paso apps go test ./core/apps -run TestCatalogoIncluido || fallo=1
 	paso pruebas go_test ./... || fallo=1
+	if [ "$(go env GOOS)" = windows ] || app_libs_linux; then
+		paso app app_test || fallo=1
+	elif [ -n "${CI:-}" ]; then
+		echo "FALLA  app        (faltan GTK 3, WebKitGTK 4.1 o gtk-layer-shell en el CI)"
+		fallo=1
+	else
+		echo "omitido app        (faltan GTK 3, WebKitGTK 4.1 o gtk-layer-shell: pkg-config no los encuentra)"
+	fi
 	if command -v node >/dev/null; then
 		paso pista pista_check || fallo=1
 	else
