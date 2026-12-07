@@ -1,5 +1,9 @@
 # MediaPipe nativo (fuera de WebKit)
 
+> Ya está en la app (cotejo-reb7vz): `desktop/app/nativo`, la librería con
+> `desktop/app/traer-mediapipe.sh` y la medición con `./dev app medir`. Esto queda
+> como registro de la prueba.
+
 Prototipo para el criterio 5 de dec-uaex (CPU en Linux): ¿baja la CPU si la inferencia de la
 mano corre en un proceso nativo en vez de la webview? Diagnóstico previo en
 `.dev/diag-cpu-2026-11-22/LEEME.md` (fuera del repo): decodificar el JPEG y pasar el cuadro a la
