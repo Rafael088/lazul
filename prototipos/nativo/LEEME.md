@@ -74,11 +74,27 @@ Lectura:
 - Hay ruido entre corridas (Go 32,6 % y Python 39,1 % con la misma tarea): comparar dentro de la
   misma sesión.
 
-Lo que falta para decidir el cambio: probarlo en Windows (la misma librería viene para win_amd64),
-vigilar la red en una sesión larga y medir el peso del instalador (125 MB sin comprimir).
+Lo que faltaba para decidir (Windows, red en sesión larga, peso) está abajo. Decisión del dueño
+(06-dic): **nativo solo en Linux; Windows sigue con la webview.**
 
 ## Sesión larga (06-dic)
 
 10 min seguidos sobre el clip con mano: 18.001 cuadros a 30 fps, CPU 56,3 % (mano 15 ms de media).
 Es más alto que las corridas de 45 s porque mientras tanto se comprimía la librería con xz y zstd
 en el mismo equipo: vale para la red, no como cifra de CPU.
+
+## Windows (06-dic, Ryzen 5 7520U, con corriente, plan Equilibrado)
+
+`medir.py` con dos cambios para Windows (CPU por psutil, cámara por dshow; no versionado), mismo
+clip `mano-siempre.mkv`, 45 s cada una. El MediaPipe de PyPI para Windows viene **sin GPU**
+(«InferenceCalculatorLiteRt was built without GPU support»): solo delegado CPU.
+
+| Variante | CPU | fps | Mano ms (p95) |
+|---|---|---|---|
+| Nativo, solo mano | 86,0 % | 30,0 | 24,4 (26,8) |
+| Nativo, mano + Pose cada 6 | 91,7 % | 30,0 | 22,1 (24,0) |
+| Nativo, mano + Pose cada 3 | 112,1 % | 28,3 | 25,4 (28,3) |
+| App actual (WebView2 con GPU), con mano, registro del 27-nov | 67–93 % (mediana ≈74) | 29 | 15–19 |
+
+Lectura: en Windows la inferencia por CPU tarda más del doble que en Linux y la webview ya corre
+en la gráfica sin el costo de pasar el cuadro que paga WebKitGTK. El nativo no gana nada ahí.
