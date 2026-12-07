@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Rafael088/lazul/desktop"
+	"github.com/Rafael088/lazul/desktop/app/nativo"
 	"github.com/Rafael088/lazul/gestures"
 	"github.com/Rafael088/lazul/platform"
 )
@@ -423,5 +424,22 @@ func TestTresDedosRespetanElInterruptor(t *testing.T) {
 	}
 	if n := strings.Count(string(b), `"resultado":"no","motivo":"apagado"`); n != 2 {
 		t.Errorf("%d intentos con motivo apagado en el registro:\n%s", n, b)
+	}
+}
+
+// El motor nativo entra al mismo recorrido que los cuadros de la página y
+// suma las mismas métricas de rendimiento.
+func TestCuadroNativoEntraAlMismoRecorrido(t *testing.T) {
+	flujo := &flujoPrueba{}
+	a := &App{cfg: Config{Modo: "transferencia", Reproducir: true, Motor: motorNativo}, flujo: flujo, ind: &desktop.Indicador{}}
+	mano := manoEnImagen(.5, .5, .3)
+	a.cuadroNativo(nativo.Cuadro{Cuadro: gestures.Cuadro{TMs: 7, Aspecto: 4.0 / 3, Manos: []gestures.Mano{mano}},
+		ManoMs: 9, PoseMs: 11, Busquedas: 1})
+	a.cuadroNativo(nativo.Cuadro{Cuadro: gestures.Cuadro{TMs: 40, Aspecto: 4.0 / 3, Manos: []gestures.Mano{mano}}, ManoMs: 7})
+	if flujo.ultimo.TMs != 40 || len(flujo.ultimo.Manos) != 1 {
+		t.Fatalf("el flujo recibió %+v", flujo.ultimo)
+	}
+	if a.metricas != 2 || a.poses != 1 || a.busquedas != 1 || a.sumaManoMs != 16 || a.sumaPoseMs != 11 || a.sumaManos != 2 || a.cuadros != 2 {
+		t.Fatalf("métricas: %d cuadros, %d poses, %d búsquedas, mano %v ms, Pose %v ms", a.metricas, a.poses, a.busquedas, a.sumaManoMs, a.sumaPoseMs)
 	}
 }

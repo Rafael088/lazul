@@ -7,15 +7,19 @@
 // virtual y los otros gestos actúan sobre la ventana con foco);
 // el modo de transferencia anterior sigue disponible con -modo transferencia.
 //
-// La webview abre la cámara (Windows: getUserMedia; Linux: ffmpeg en un
-// proceso aparte, dec-7tgj), corre MediaPipe Hand y Pose Landmarker y le pasa
-// los puntos a Go. La zona torso+panel filtra antes de gestures.Clasificar
+// En Linux la cámara la abre ffmpeg en un proceso aparte (dec-7tgj) y
+// MediaPipe Hand y Pose Landmarker corren dentro de este proceso, con
+// libmediapipe (desktop/app/nativo, dec-st4s); la webview queda para el
+// indicador y la vista de la cámara. En Windows (y en Linux con -mediapipe
+// webview) la webview abre la cámara, corre MediaPipe y le pasa los puntos a
+// Go. Las dos fuentes entran al mismo recorrido: la zona torso+panel filtra antes de gestures.Clasificar
 // (modo táctil) y el Enrutador (0.1.0). La lógica está en desktop (con
 // pruebas); esto es solo la ventana y los enlaces. Cómo usarla:
 // desktop/README.md.
 //
 //	lazul [-nombre N] [-camara auto|webview|proceso|no] [-dispositivo /dev/video0]
 //	      [-modo auto|tactil|transferencia] [-manos busca|dos]
+//	      [-mediapipe auto|nativo|webview]
 //	      [-estado DIR] [-escucha :53317] [-abrir=false] [-mdns=false]
 //
 // Para medir sin nadie delante (./dev app e2e): -reproducir graba1,graba2 pasa
@@ -33,6 +37,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -43,6 +48,7 @@ import (
 
 	"github.com/Rafael088/lazul/core"
 	"github.com/Rafael088/lazul/desktop"
+	"github.com/Rafael088/lazul/desktop/app/nativo"
 	"github.com/Rafael088/lazul/gestures"
 	"github.com/Rafael088/lazul/platform"
 	"github.com/Rafael088/lazul/platform/real"
@@ -77,12 +83,19 @@ type Config struct {
 	Registro   string `json:"registro"`
 	Modo       string `json:"modo"` // tactil | transferencia
 	Manos      string `json:"manos"`
+	Motor      string `json:"motor"` // dónde corre MediaPipe: nativo | webview
 }
 
 // Valores de -manos (los mismos de frontend/seguimiento.mjs).
 const (
-	manosBusca = "busca" // sigue una y busca la segunda cada ~0,5 s
-	manosDos   = "dos"   // siempre numHands 2
+	manosBusca = nativo.ManosBusca // sigue una y busca la segunda cada ~0,5 s
+	manosDos   = nativo.ManosDos   // siempre numHands 2
+)
+
+// Dónde corre MediaPipe (-mediapipe y Config.Motor).
+const (
+	motorNativo  = "nativo"  // en este proceso, con libmediapipe (Linux)
+	motorWebview = "webview" // en la página (Windows, o para comparar en Linux)
 )
 
 // Solicitud de emparejamiento esperando a la persona.
@@ -120,7 +133,7 @@ type App struct {
 	nucleo *desktop.Nucleo
 	flujo  flujoCamara
 	reg    *desktop.Registro
-	cap    *captura
+	cap    fuenteCamara
 	panel  *desktop.Panel
 	// borde apaga general:resize_on_border de Hyprland mientras el panel
 	// está encendido (nil donde el sistema no lo ofrece).
@@ -169,6 +182,21 @@ type App struct {
 	tieneUltimoAura   bool
 }
 
+// fuenteCamara es la cámara que abre Go: ffmpeg con los JPEG para la webview
+// (captura) o el motor nativo, que además corre MediaPipe. Los dos sirven
+// /camara/cuadro a la página.
+type fuenteCamara interface {
+	encender() error
+	apagar()
+	http.Handler
+}
+
+// camaraNativa adapta el motor nativo a fuenteCamara.
+type camaraNativa struct{ *nativo.Motor }
+
+func (c camaraNativa) encender() error { return c.Encender() }
+func (c camaraNativa) apagar()         { c.Apagar() }
+
 type flujoCamara interface {
 	Cuadro(gestures.Cuadro, time.Time) desktop.Vista
 	Parar(time.Time)
@@ -190,7 +218,7 @@ func (a *App) MediaPipeListo(delegado string, fallosGPU int, detalle string) {
 	if detalle != "" {
 		decir("MediaPipe: la GPU falló %d vez/veces: %s", fallosGPU, detalle)
 	}
-	l := desktop.Linea{Tipo: desktop.TipoMediaPipe, Resultado: delegado, Cuadros: fallosGPU}
+	l := desktop.Linea{Tipo: desktop.TipoMediaPipe, Resultado: delegado, Cuadros: fallosGPU, Motor: motorWebview}
 	if fallosGPU > 0 {
 		l.Error = "gpu_fallo"
 	}
@@ -239,17 +267,28 @@ func (a *App) Cuadro(cj CuadroJS) {
 		}
 		c.Cuerpo = cuerpo
 	}
+	a.anotarInferencia(cj.ManoMs, cj.PoseMs, len(c.Manos), cj.Busquedas)
+	a.cuadro(c)
+}
+
+// cuadroNativo: lo mismo que Cuadro, desde el motor nativo.
+func (a *App) cuadroNativo(c nativo.Cuadro) {
+	a.anotarInferencia(c.ManoMs, c.PoseMs, len(c.Manos), c.Busquedas)
+	a.cuadro(c.Cuadro)
+}
+
+// anotarInferencia suma las métricas de un cuadro para la muestra de rendimiento.
+func (a *App) anotarInferencia(manoMs, poseMs float64, manos, busquedas int) {
 	a.mu.Lock()
-	a.sumaManoMs += cj.ManoMs
-	a.sumaPoseMs += cj.PoseMs
-	a.sumaManos += len(c.Manos)
-	a.busquedas += cj.Busquedas
-	if cj.PoseMs > 0 {
+	a.sumaManoMs += manoMs
+	a.sumaPoseMs += poseMs
+	a.sumaManos += manos
+	a.busquedas += busquedas
+	if poseMs > 0 {
 		a.poses++
 	}
 	a.metricas++
 	a.mu.Unlock()
-	a.cuadro(c)
 }
 
 func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
@@ -435,8 +474,9 @@ func (a *App) registrarEvitadas(rechazos map[string]int, ahora time.Time) {
 	}
 }
 
-// CamaraEncender: en Linux arranca ffmpeg (la página pide los cuadros por
-// /camara/cuadro); en Windows la página abre la cámara ella misma.
+// CamaraEncender: en Linux arranca ffmpeg (y, con el motor nativo, MediaPipe;
+// la página pide los cuadros por /camara/cuadro); en Windows la página abre
+// la cámara ella misma.
 func (a *App) CamaraEncender() string {
 	a.mu.Lock()
 	a.errCam = ""
@@ -449,7 +489,7 @@ func (a *App) CamaraEncender() string {
 			return err.Error()
 		}
 	}
-	decir("cámara encendida (%s)", a.cfg.Camara)
+	decir("cámara encendida (%s, MediaPipe %s)", a.cfg.Camara, a.cfg.Motor)
 	return ""
 }
 
@@ -871,11 +911,11 @@ func (a *App) medir(ctx context.Context) {
 				ei.Encendido, ei.Lecturas, ei.MsLectura, ei.Fallos, ei.Objetivos, ei.Chicos, ei.Ajustes, ei.Dudas)
 		}
 		if n > 0 {
-			decir("cámara: %.1f cuadros/s, mano en %d de %d (%.2f manos), zona en %d; CPU %.1f%% de un núcleo (%.1f%% total), inferencia mano %.1f ms + Pose %.1f ms (cada %.1f cuadros); manos %s, %d búsquedas",
-				float64(n)/5, m, n, manosMedia, z, core, total, manoMs, poseMs, poseCada, a.cfg.Manos, busquedas)
+			decir("cámara: %.1f cuadros/s, mano en %d de %d (%.2f manos), zona en %d; CPU %.1f%% de un núcleo (%.1f%% total), inferencia mano %.1f ms + Pose %.1f ms (cada %.1f cuadros); manos %s, %d búsquedas; MediaPipe %s",
+				float64(n)/5, m, n, manosMedia, z, core, total, manoMs, poseMs, poseCada, a.cfg.Manos, busquedas, a.cfg.Motor)
 			a.reg.Anotar(desktop.Linea{Tipo: desktop.TipoRendimiento, Sesion: a.flujo.Sesion(), Prueba: a.flujo.EnPrueba(),
 				FPS: float64(n) / 5, CPUCore: core, CPUTotal: total, ManoMs: manoMs, PoseMs: poseMs,
-				Manos: manosMedia, PoseCada: poseCada, ModoManos: a.cfg.Manos, Busquedas: busquedas})
+				Manos: manosMedia, PoseCada: poseCada, ModoManos: a.cfg.Manos, Busquedas: busquedas, Motor: a.cfg.Motor})
 		}
 	}
 }
@@ -922,6 +962,7 @@ func main() {
 	resumen := flag.Bool("resumen", false, "mostrar el resumen del registro y salir")
 	iman := flag.Bool("iman", true, "imán sobre los botones: frenar el puntero sobre los chicos y llevarles el toque que cae casi encima")
 	manos := flag.String("manos", manosBusca, "busca | dos (busca: sigue una mano y busca la segunda cada ~0,5 s; dos: sigue siempre dos, para comparar la CPU)")
+	mediapipe := flag.String("mediapipe", "auto", "auto | nativo | webview (auto: nativo en Linux con libmediapipe, si no la webview; webview para comparar)")
 	flag.Parse()
 
 	if *archivoSalida != "" {
@@ -931,7 +972,7 @@ func main() {
 		}
 	}
 	if err := correr(opciones{*nombre, *estado, *escucha, *camara, *dispositivo, *modoApp, *abrir, *usarMDNS, *adelantar, *titulo, *reproducir,
-		*grabaciones, *permitir, *mostrarCodigo, *emparejarCon, *codigo, *duracion, *eco, *soloHuella, *resumen, *iman, *manos}); err != nil {
+		*grabaciones, *permitir, *mostrarCodigo, *emparejarCon, *codigo, *duracion, *eco, *soloHuella, *resumen, *iman, *manos, *mediapipe}); err != nil {
 		decir("error: %v", err)
 		os.Exit(1)
 	}
@@ -945,7 +986,7 @@ type opciones struct {
 	emparejarCon, codigo                               string
 	duracion                                           time.Duration
 	eco, soloHuella, resumen, iman                     bool
-	manos                                              string
+	manos, mediapipe                                   string
 }
 
 func correr(o opciones) error {
@@ -1011,15 +1052,19 @@ func correr(o opciones) error {
 	if o.manos != manosBusca && o.manos != manosDos {
 		return fmt.Errorf("-manos: %q no es busca ni dos", o.manos)
 	}
+	if o.mediapipe != "auto" && o.mediapipe != motorNativo && o.mediapipe != motorWebview {
+		return fmt.Errorf("-mediapipe: %q no es auto, nativo ni webview", o.mediapipe)
+	}
+	if o.mediapipe == motorNativo && modo != "proceso" {
+		return fmt.Errorf("-mediapipe nativo necesita la cámara por ffmpeg (-camara proceso, Linux)")
+	}
 	app := &App{
-		cfg:     Config{Camara: modo, Reproducir: len(cs) > 0, SO: runtime.GOOS, Registro: rutaReg, Modo: modoControl, Manos: o.manos},
+		cfg: Config{Camara: modo, Reproducir: len(cs) > 0, SO: runtime.GOOS, Registro: rutaReg, Modo: modoControl, Manos: o.manos,
+			Motor: motorWebview},
 		reg:     reg,
 		ind:     &desktop.Indicador{},
 		tactil:  gestures.NuevoEstadoTactil(false, gestures.AjustesTactilesPorDefecto),
 		entrada: nuevaEntradaVentana(),
-	}
-	if modo == "proceso" {
-		app.cap = nuevaCaptura(o.dispositivo)
 	}
 	sis := real.New()
 	if !o.abrir {
@@ -1049,6 +1094,27 @@ func correr(o opciones) error {
 	if o.soloHuella {
 		fmt.Fprintln(salida, app.nucleo.Huella())
 		return nil
+	}
+	if modo == "proceso" {
+		if o.mediapipe != motorWebview {
+			m, err := abrirMotorNativo(app, o.dispositivo, o.manos)
+			switch {
+			case err == nil:
+				defer m.Cerrar()
+				app.cap = camaraNativa{m}
+				app.cfg.Motor = motorNativo
+				reg.Anotar(desktop.Linea{Tipo: desktop.TipoMediaPipe, Resultado: "CPU", Motor: motorNativo})
+				decir("MediaPipe nativo listo (CPU, Pose cada %d cuadros, manos %s)", m.PoseCada(), o.manos)
+			case o.mediapipe == motorNativo:
+				return fmt.Errorf("-mediapipe nativo: %w", err)
+			default:
+				decir("aviso: MediaPipe nativo no disponible (%v): sigue en la webview", err)
+				reg.Anotar(desktop.Linea{Tipo: desktop.TipoMediaPipe, Resultado: "sin_nativo", Motor: motorWebview})
+			}
+		}
+		if app.cap == nil {
+			app.cap = nuevaCaptura(o.dispositivo)
+		}
 	}
 	if modoControl == "tactil" {
 		if sis.TactileActions == nil {
@@ -1116,7 +1182,7 @@ func correr(o opciones) error {
 	}
 	e := app.nucleo.Estado()
 	decir("huella %s", app.nucleo.Huella())
-	decir("este equipo: «%s» %s · escucha %v · cámara %s · modo %s · registro %s", e.Nombre, e.Huella, e.Direcciones, modo, modoControl, rutaReg)
+	decir("este equipo: «%s» %s · escucha %v · cámara %s · MediaPipe %s · modo %s · registro %s", e.Nombre, e.Huella, e.Direcciones, modo, app.cfg.Motor, modoControl, rutaReg)
 	if e.Error != "" {
 		decir("aviso: %s", e.Error)
 	}

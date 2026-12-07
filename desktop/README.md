@@ -26,7 +26,18 @@ táctil (cotejo-ckwoq7, `docs/informes/2026-11-19-tactil-windows.md`).
 
 La primera vez se baja MediaPipe con los modelos de manos y Pose y queda
 dentro del programa.
-En Linux la cámara la abre `ffmpeg` (tiene que estar instalado).
+En Linux la cámara la abre `ffmpeg` (tiene que estar instalado) y MediaPipe
+corre dentro de Lazul, no en la página (dec-st4s): gasta la mitad de CPU que
+en WebKitGTK. Para eso hace falta `libmediapipe.so` junto al ejecutable; no se
+versiona: `./dev app` la trae la primera vez con `desktop/app/traer-mediapipe.sh`
+(rueda oficial de PyPI `mediapipe` 1.3.0 con su sha256 fijado, sin símbolos:
+96 MB, 28 MB comprimida con zstd -19; `./dev app paquete` deja ejecutable +
+librería en un `.tar.zst` de 54 MB). Si falta, la app avisa y
+vuelve a MediaPipe en la webview. `-mediapipe webview` fuerza la webview para
+comparar; `-mediapipe nativo` falla si no puede usar la librería. Con el motor
+nativo los gestos siguen aunque la ventana quede escondida. La librería nunca
+abre la red: una prueba de `./dev check` (`red-mp`) lo vigila sobre el clip.
+Windows no cambia: cámara y MediaPipe en WebView2.
 
 La app arranca como una píldora de `236 × 64` en la esquina inferior derecha
 (con 16 px de margen), permanece sobre las demás y recuerda dónde la dejaste.
@@ -313,8 +324,13 @@ de Pose y cuántos episodios quedaron bloqueados por falta de torso, fuera del
 torso o fuera del panel. El resumen guarda esas activaciones evitadas por
 motivo junto a las activaciones falsas.
 
-Pose corre normalmente una vez cada 3 cuadros. Si Hand tarda 24 ms o más,
-Lazul la espacia temporalmente a una vez cada 6 cuadros para aliviar la GPU.
+En la webview (Windows) Pose corre normalmente una vez cada 3 cuadros; si Hand
+tarda 24 ms o más, Lazul la espacia temporalmente a una vez cada 6 cuadros para
+aliviar la GPU. Con MediaPipe nativo (Linux, por CPU) corre siempre una vez
+cada 6: sobre el clip con mano, 41 % de un núcleo contra 46 % cada 3.
+La línea de rendimiento anota `"motor":"nativo"` o `"webview"`.
+`./dev app medir [clip] [segundos]` mide el motor nativo sin ventana (CPU,
+fps, inferencia y sockets).
 Con una mano a la vista sigue solo esa y busca la segunda cada ~0,5 s; con
 dos sigue las dos. `-manos dos` sigue siempre
 dos, para comparar; la línea de rendimiento anota el modo y las búsquedas. En

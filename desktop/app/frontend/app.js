@@ -1,6 +1,9 @@
-// Indicador de Lazul: la cámara y MediaPipe aquí; todo lo demás (filtrar,
-// clasificar, emparejar, mandar) queda en Go. Los cuadros no salen de esta
-// página: a Go llegan puntos de manos y Pose. Por defecto solo se ve el indicador;
+// Indicador de Lazul. En Windows (y en Linux con -mediapipe webview) la
+// cámara y MediaPipe corren aquí; todo lo demás (filtrar, clasificar,
+// emparejar, mandar) queda en Go. Los cuadros no salen de esta página: a Go
+// llegan puntos de manos y Pose. En Linux, por defecto, MediaPipe corre en Go
+// (cfg.motor "nativo", dec-st4s) y esta página solo pinta el indicador y, si
+// se abre, la vista de la cámara. Por defecto solo se ve el indicador;
 // la vista de cámara se abre para acomodarse y se cierra al terminar.
 import { cuadrosEntrePose, mediaSuave, planearSiguienteCuadro } from "./rendimiento.mjs";
 import { SIGUE_BUSCA, estadoInicial, identificar, seguirCuadro } from "./seguimiento.mjs";
@@ -256,11 +259,13 @@ async function encender() {
   seguimiento = estadoInicial(); conocidas = []; busquedas = 0;
   $("camara").textContent = "Apagar cámara";
   try {
-    await cargarMediaPipe();
+    const nativo = cfg.motor === "nativo";
+    if (!nativo) await cargarMediaPipe();
     const err = await go().CamaraEncender();
     if (err) throw new Error(err);
     $("sincamara").textContent = "abriendo la cámara…";
-    if (cfg.camara === "proceso") await bucleProceso(gen);
+    if (nativo) await bucleNativo(gen);
+    else if (cfg.camara === "proceso") await bucleProceso(gen);
     else await bucleWebview(gen);
   } catch (e) {
     const msg = (e && e.message) || String(e);
@@ -301,6 +306,30 @@ async function bucleProceso(gen) {
     if (vistaCamara) ctx.drawImage(bmp, 0, 0, 640, 480);
     procesar(bmp, bmp.width, bmp.height);
     bmp.close();
+  }
+}
+
+// Linux con MediaPipe nativo: Go abre la cámara y corre MediaPipe aunque esta
+// página no haga nada. Solo con la vista de cámara abierta se pide el último
+// cuadro (JPEG) con sus puntos en X-Puntos, para acomodarse.
+async function bucleNativo(gen) {
+  let seq = 0;
+  const ctx = $("imagen").getContext("2d");
+  $("video").style.display = "none";
+  log("MediaPipe nativo (en Go): la página solo pinta la vista");
+  while (gen === generacion) {
+    if (!vistaCamara) { await new Promise((r) => setTimeout(r, 300)); continue; }
+    const r = await fetch(`/camara/cuadro?despues=${seq}`, { cache: "no-store" });
+    if (gen !== generacion) return;
+    if (!r.ok) throw new Error(await r.text());
+    seq = +r.headers.get("X-Seq");
+    let pts = null;
+    try { pts = JSON.parse(r.headers.get("X-Puntos") || "null"); } catch {}
+    const bmp = await createImageBitmap(await r.blob());
+    $("sincamara").style.display = "none";
+    ctx.drawImage(bmp, 0, 0, 640, 480);
+    bmp.close();
+    if (pts) pintar(pts.manos || [], pts.cuerpo);
   }
 }
 
