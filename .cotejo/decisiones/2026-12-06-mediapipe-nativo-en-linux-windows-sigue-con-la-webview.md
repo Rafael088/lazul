@@ -2,9 +2,10 @@
 id: dec-st4s
 fecha: 2026-12-06
 temas: [gestos, arquitectura, linux]
-estado: propuesta
+estado: aceptada
 autor: dueño
 reemplaza: dec-7tgj
+aceptada_el: 2026-12-06
 ---
 # MediaPipe nativo en Linux; Windows sigue con la webview
 
