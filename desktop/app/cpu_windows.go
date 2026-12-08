@@ -42,6 +42,25 @@ func cpuProceso(pid uint32) float64 {
 	return segundos(kernel) + segundos(usuario)
 }
 
+// arbolProcesos: Lazul y sus descendientes (los procesos de WebView2).
+func arbolProcesos() []uint32 {
+	procesos := procesosCPU()
+	dentro := map[uint32]bool{uint32(os.Getpid()): true}
+	for cambio := true; cambio; {
+		cambio = false
+		for _, p := range procesos {
+			if !dentro[p.pid] && dentro[p.ppid] {
+				dentro[p.pid], cambio = true, true
+			}
+		}
+	}
+	pids := make([]uint32, 0, len(dentro))
+	for pid := range dentro {
+		pids = append(pids, pid)
+	}
+	return pids
+}
+
 // cpuArbol suma Lazul y los procesos WebView2 donde corre MediaPipe.
 func cpuArbol() float64 {
 	procesos := procesosCPU()
