@@ -23,6 +23,11 @@ import (
 //     espera 3 cuadros cerrados seguidos, porque un cierre tibio de uno o dos
 //     cuadros es el parpadeo y no un toque. Y el dedo cae en el ancla, donde
 //     apuntaba la mano abierta (cotejo-uy84og).
+//   - Un puño no apoya (cotejo-lxghe7): al cerrar la mano para agarrar la
+//     captura (agarre.go), el pulgar pasa por la punta del índice y el dedo
+//     apoyado bloqueaba el agarre. Sin esto salían 22 de 34 agarres reales,
+//     5 con un dedo apoyado antes; con esto, 27 y 3. Las 145 tomas de
+//     fixtures/pellizco dan la misma PRECISIÓN, TEMBLOR y RETRASO.
 //   - Un solo dedo a la vez: mientras una mano pellizca, la otra no se
 //     arma (sin zoom de dos manos, decisión del dueño del 23-nov). Al
 //     soltar, el pellizco que se movió es un arrastre en el eje que más
@@ -184,6 +189,10 @@ type manoMedida struct {
 	dentro     bool
 	dentroReal bool
 	ok         bool
+	// puno: la mano es un puño (PosePuno). Un pellizco que espera apoyar no
+	// se arma con un puño: al cerrar la mano para agarrar (agarre.go) el
+	// pulgar pasa cerca de la punta del índice y apoyaba un dedo sin querer.
+	puno bool
 }
 
 // Cuadro avanza el embrague con las manos de un cuadro. Devuelve la fase y
@@ -198,7 +207,7 @@ func (m *MedidorEmbrague) Cuadro(c Cuadro) ResultadoEmbrague {
 		clave := ClaveMano{Derecha: mano.Derecha, N: vistos[mano.Derecha]}
 		vistos[mano.Derecha]++
 		presentes[clave] = true
-		md := manoMedida{clave: clave, estado: estados[i]}
+		md := manoMedida{clave: clave, estado: estados[i], puno: PoseDe(mano, c.Aspecto) == PosePuno}
 		if muestra, ok := MuestraPanelDe(mano, c.Aspecto); ok {
 			mapa := m.panel[clave]
 			if mapa == nil {
@@ -283,7 +292,13 @@ func (m *MedidorEmbrague) actualizar(md manoMedida, t int64) *estadoManoEmbrague
 			// Las dos empezaron a la vez: gana la que se armó primero.
 			est.pendiente = false
 		}
-		if est.pendiente && (est.cerrados >= m.Ajustes.CuadrosParaApoyar || m.firme(md.estado)) {
+		if est.pendiente && md.puno {
+			// Un puño no apoya: se vuelven a contar los cuadros cerrados.
+			// Con el dedo ya apoyado no cambia nada (el arrastre sigue
+			// aunque el índice se doble).
+			est.cerrados = 0
+		}
+		if est.pendiente && !md.puno && (est.cerrados >= m.Ajustes.CuadrosParaApoyar || m.firme(md.estado)) {
 			est.pendiente = false
 			est.armada = true
 			est.inicio = md.pos
