@@ -52,3 +52,5 @@ Medido en los dos PC del dueño: Windows con Radeon 610M a 27,5 fps; Linux con I
 **Orden.** Primero lo que abre la preventa (Polar, dominio, definiciones, web bilingüe, GitHub presentable, video real), para abrirla entre el 8 y el 10 de diciembre si pasan los criterios de dec-uaex; la app premium se construye en paralelo y después. Antes del primer retiro: RUT y consulta con un contador por los ingresos del exterior.
 
 **Descartado.** Quitar la calibración del gratis (ya está en el historial público y deja un gratis roto); publicar ejecutables gratis (borra la diferencia con el premium); inicio de sesión para distinguir el premium; Windows 10; prometer enero (sin margen para el cupo de Claude); 1 equipo en el gratis (choca con agarrar y soltar gratis).
+
+> **07-dic:** la preventa (9 USD, 200 cupos, 8–10-dic, Polar) y su meta de validación quedan sin efecto por dec-h80x: lista de espera y cobro al lanzar (feb-2027). El reparto gratis/premium, los requisitos y los precios de lanzamiento siguen igual.
