@@ -4,9 +4,10 @@ Lazul convierte la pantalla de un PC Windows o Linux (Hyprland) en una pantalla
 táctil que se maneja en el aire, con la webcam y sin hardware extra. Es para
 cuando no tienes el ratón a mano (clase, presentar, PC lejos); no promete
 reemplazarlo. La 0.2.0 pasa con los 8 criterios de dec-uaex (`cotejo leer dec-uaex`),
-límite 2026-12-07; antes de eso, ni landing ni video. Agarrar y soltar entre
-equipos (0.1.0) sigue con `-modo transferencia`: no es el núcleo ni se promete
-todavía (dec-0j4m). El video y los puntos de la mano nunca salen del equipo.
+límite 2026-12-07; antes de eso, ni landing ni video. Agarrar y soltar la
+captura entre equipos funciona también en el modo táctil (0.3.0, cotejo-lxghe7:
+puño sostenido sin dedo apoyado); el gesto 4 sigue solo con `-modo
+transferencia`. No es el núcleo ni se promete todavía (dec-0j4m). El video y los puntos de la mano nunca salen del equipo.
 
 ## Un solo punto de entrada: `./dev`
 
@@ -15,9 +16,9 @@ todavía (dec-0j4m). El video y los puntos de la mano nunca salen del equipo.
 | `./dev check` | formato, vet, compilar, pruebas, proto al día, tipos TS. Debe quedar en verde antes de entregar. |
 | `./dev test [paquetes]` | pruebas de Go (por defecto `./...`) |
 | `./dev contrato` | contrato de `platform` contra el adaptador de este sistema (necesita escritorio); con `LAZUL_CONTRATO_ABRIR=1` también «en vivo»: abre cada navegador y visor instalado con perfil y archivos temporales (Linux: en el espacio 6 sin foco) y comprueba la URL y el documento leídos |
-| `./dev sim [-receptores N] [-mdns]` | controlador + N receptores falsos: descubrir (mDNS en memoria; `-mdns` usa la red), rechazar al no emparejado, código erróneo y caducado, emparejar con permiso, intruso e impostor rechazados, Órdenes por TLS y, al final, de punta a punta con las grabaciones reales (captura por LocalSend, gesto 4 por niveles) |
-| `./dev e2e win\|linux [args]` | de punta a punta entre los 2 PCs de verdad: `win` controla este Linux y recibe Windows (túnel de ssh: el cortafuegos de Windows no deja entrar), `linux` al revés por la red local (puerto 53317). `LAZUL_ABRIR=1` abre de verdad; args del controlador: `-adelantar`, `-intentos N`, `-casos`, `-ventanas` |
-| `./dev replay [-v] [-barrer|-tactil|-toques|-pantalla]` | precisión y falsos positivos del clasificador: grabaciones reales (`fixtures/gestos`) y sintéticas, por separado; `-barrer` prueba varios tiempos de sostén de la L; `-tactil` mide el modo táctil; `-pantalla` mide los tres dedos (cambiar de pantalla) en `fixtures/gestos` y `fixtures/pellizco`; `-toques` mide los toques de `fixtures/pellizco` (embrague y `ToquesDe`): tap, pulsación larga, arrastre y pellizcos descartados por empezar fuera del panel; la última línea, `PRECISIÓN`, es la métrica de cotejo-uy84og (aciertos, falsos, de más, bordes y salto al apoyar, por el mismo recorrido que la app; `gestures/precision_toques.go`) |
+| `./dev sim [-receptores N] [-mdns]` | controlador + N receptores falsos: descubrir (mDNS en memoria; `-mdns` usa la red), rechazar al no emparejado, código erróneo y caducado, emparejar con permiso, intruso e impostor rechazados, Órdenes por TLS y, al final, de punta a punta con las grabaciones reales (captura por LocalSend, gesto 4 por niveles y la captura con el agarre del modo táctil, `captura-tactil`) |
+| `./dev e2e win\|linux [args]` | de punta a punta entre los 2 PCs de verdad: `win` controla este Linux y recibe Windows (túnel de ssh: el cortafuegos de Windows no deja entrar), `linux` al revés por la red local (puerto 53317). `LAZUL_ABRIR=1` abre de verdad; args del controlador: `-adelantar`, `-intentos N`, `-casos captura,gesto4,captura-tactil`, `-ventanas` |
+| `./dev replay [-v] [-barrer|-tactil|-toques|-pantalla|-agarre]` | precisión y falsos positivos del clasificador: grabaciones reales (`fixtures/gestos`) y sintéticas, por separado; `-barrer` prueba varios tiempos de sostén de la L; `-tactil` mide el modo táctil; `-pantalla` mide los tres dedos (cambiar de pantalla) en `fixtures/gestos` y `fixtures/pellizco`; `-agarre` mide agarrar y soltar del modo táctil en las mismas (aciertos, AGARRES FALSOS por clase, dedo apoyado antes; con `-barrer`, varios sostenes del puño); `-toques` mide los toques de `fixtures/pellizco` (embrague y `ToquesDe`): tap, pulsación larga, arrastre y pellizcos descartados por empezar fuera del panel; la última línea, `PRECISIÓN`, es la métrica de cotejo-uy84og (aciertos, falsos, de más, bordes y salto al apoyar, por el mismo recorrido que la app; `gestures/precision_toques.go`) |
 | `./dev grabar` | página en 127.0.0.1:8137 para grabar tomas con la cámara (necesita `prototipos/camara/traer-assets.sh`): los gestos 0.1 y las tomas del modelo nuevo de manipulación directa (pellizco y arrastre, entrar/salir del panel, zoom a dos manos (ya sin gesto, se conservan las tomas), movimiento normal y tres dedos a cada lado) |
 | `./dev pista` | abre en el navegador la pista local de precisión: 14 blancos de distintos tamaños en centro, bordes y esquinas, seguidos de una zona de reposo; descarga el resumen JSON sin datos de cámara |
 | `./dev gen` | regenera `proto/go` y `proto/ts/src` desde `proto/lazul/v1/lazul.proto` |
@@ -109,6 +110,15 @@ mueve o levanta un dedo de `platform.TouchScreen`. **Sin zoom** (decisión del
 dueño, 23-nov): un solo dedo a la vez; mientras una mano pellizca, el embrague no
 arma la otra. Si TouchScreen no se prepara, `Panel` conserva el botón principal,
 lo muestra y lo registra sin coordenadas. Parar, apagar o recalibrar levanta todas las ranuras.
+
+**Agarrar y soltar en el modo táctil** (dec-604y propuesta, `gestures/agarre.go`,
+`desktop/agarre.go`): con el modo encendido, el puño sostenido 800 ms dentro
+del panel y sin ningún dedo apoyado agarra la captura de esta pantalla; abrir
+la mano hacia un lado la suelta en el otro equipo (el soltar de dec-rwrs, que
+ve también la mano fuera del panel). Mientras hay algo agarrado el panel no
+toca, `Tactil` no recibe la mano y los tres dedos no cambian de pantalla;
+apagar el modo o la cámara cancela. Un puño no apoya un dedo nuevo
+(`embrague.go`). Los gestos van a `Nucleo.Disparar` como en transferencia.
 
 Con las manos que pasan el panel corre además `ClasificarTactil`: la L y, con el
 modo encendido, los gestos anteriores al táctil virtual, que siguen activos

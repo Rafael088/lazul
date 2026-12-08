@@ -31,12 +31,17 @@ type Caso struct {
 	Ejecutados  int // y el otro equipo respondió ok
 	Fallas      []string
 	Hechos      []core.Hecho // los ejecutados
+
+	tactil bool // reconoce con el agarre del modo táctil
 }
 
 // Opciones de Correr.
 type Opciones struct {
 	Max int // intentos por caso; 0 = todas las grabaciones que haya
-	// Casos a correr: "captura" (agarrar + soltar) y "gesto4" (mandar app).
+	// Casos a correr: "captura" (agarrar + soltar), "gesto4" (mandar app) y
+	// "captura-tactil" (agarrar + soltar con el agarre del modo táctil:
+	// gestures.ClasificarAgarre, con el embrague diciendo si hay un dedo
+	// apoyado, como en la app).
 	Casos []string
 	// Antes, si no es nil, se llama antes de cada intento del gesto 4 (para
 	// poner la ventana activa en un sistema falso).
@@ -75,6 +80,35 @@ func pasar(g gestures.Grabacion, ritmo bool, f func(gestures.Evento)) bool {
 	return r.Acierto()
 }
 
+// pasarTactil es pasar con el agarre del modo táctil (gestures.ReproducirAgarre).
+func pasarTactil(g gestures.Grabacion, ritmo bool, f func(gestures.Evento)) bool {
+	cal, err := gestures.CalibracionAgarre(g, 0)
+	if err != nil {
+		return false
+	}
+	var t0 int64 = -1
+	var ini time.Time
+	var emitidos []lazulv1.Gesto
+	gestures.ReproducirAgarre(g, cal, gestures.AjustesAgarrePorDefecto, func(c gestures.Cuadro, p gestures.PasoAgarre) {
+		// El cuadro ya pasó por el agarre: con ritmo se espera después, así
+		// el siguiente llega a su hora.
+		if ritmo && len(c.Manos) > 0 {
+			if t0 < 0 {
+				t0, ini = c.TMs, time.Now()
+			}
+			time.Sleep(time.Until(ini.Add(time.Duration(c.TMs-t0) * time.Millisecond)))
+		}
+		if p.Evento.Gesto == lazulv1.Gesto_GESTO_NINGUNO {
+			return
+		}
+		if p.Evento.Gesto == g.Esperado && !slices.Contains(emitidos, g.Esperado) {
+			f(p.Evento)
+		}
+		emitidos = append(emitidos, p.Evento.Gesto)
+	})
+	return gestures.ResultadoAgarre{Esperado: g.Esperado, Emitidos: emitidos}.Acierto()
+}
+
 func evento(ev gestures.Evento) *lazulv1.EventoGesto {
 	return &lazulv1.EventoGesto{Gesto: ev.Gesto, Confianza: ev.Confianza, Direccion: ev.Direccion}
 }
@@ -98,7 +132,8 @@ func Correr(ctx context.Context, e *core.Enrutador, gs []gestures.Grabacion, o O
 		c := &Caso{Nombre: nom}
 		casos = append(casos, c)
 		switch nom {
-		case "captura":
+		case "captura", "captura-tactil":
+			c.tactil = nom == "captura-tactil"
 			ag, so := de(gs, lazulv1.Gesto_GESTO_AGARRAR), de(gs, lazulv1.Gesto_GESTO_SOLTAR)
 			n := min(len(ag), len(so))
 			if o.Max > 0 {
@@ -138,7 +173,11 @@ func (c *Caso) intento(ctx context.Context, e *core.Enrutador, out io.Writer, ri
 	for i, g := range gs {
 		var err error
 		// Ritmo real solo en los gestos que siguen a otro (soltar tras agarrar).
-		ok := pasar(g, ritmo && i > 0, func(ev gestures.Evento) {
+		reconocer := pasar
+		if c.tactil {
+			reconocer = pasarTactil
+		}
+		ok := reconocer(g, ritmo && i > 0, func(ev gestures.Evento) {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			var h core.Hecho
@@ -216,7 +255,7 @@ func Resumen(out io.Writer, casos []*Caso) {
 		tramo("  leer aquí (pantalla/app):", func(h core.Hecho) time.Duration { return h.Tomar })
 		if slices.ContainsFunc(c.Hechos, func(h core.Hecho) bool { return h.Adelantada }) {
 			tramo("  esperar la subida adelantada:", func(h core.Hecho) time.Duration { return h.Subir })
-		} else if c.Nombre == "captura" || slices.ContainsFunc(c.Hechos, func(h core.Hecho) bool { return h.Subir > 0 }) {
+		} else if strings.HasPrefix(c.Nombre, "captura") || slices.ContainsFunc(c.Hechos, func(h core.Hecho) bool { return h.Subir > 0 }) {
 			tramo("  subir por LocalSend:", func(h core.Hecho) time.Duration { return h.Subir })
 		}
 		tramo("  Orden Entregar:", func(h core.Hecho) time.Duration { return h.Orden })
