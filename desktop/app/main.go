@@ -140,6 +140,10 @@ type App struct {
 	borde   *desktop.Borde
 	aura    *Aura
 	entrada entradaVentana
+	// pruebaActivo (LAZUL_PRUEBA_ACTIVO) arranca con la L encendida para medir
+	// sin nadie delante: «aura» sin puntero ni toques, «puntero» con el
+	// puntero y el imán pero sin toques. Vacío en la app real.
+	pruebaActivo string
 	// pantallas decide qué monitor controla el panel (tres dedos y foco).
 	pantallas *desktop.Pantallas
 	// iman es la asistencia de puntería de nivel 2 (nil si el sistema no
@@ -164,6 +168,7 @@ type App struct {
 	sumaManos     int
 	poses         int
 	busquedas     int
+	saltados      int // cuadros saltados por el presupuesto del motor nativo
 	metricas      int
 	manosMedia    float64
 	poseCada      float64
@@ -274,6 +279,11 @@ func (a *App) Cuadro(cj CuadroJS) {
 // cuadroNativo: lo mismo que Cuadro, desde el motor nativo.
 func (a *App) cuadroNativo(c nativo.Cuadro) {
 	a.anotarInferencia(c.ManoMs, c.PoseMs, len(c.Manos), c.Busquedas)
+	if c.Saltados > 0 {
+		a.mu.Lock()
+		a.saltados += c.Saltados
+		a.mu.Unlock()
+	}
 	a.cuadro(c.Cuadro)
 }
 
@@ -374,7 +384,7 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 		// La L es el interruptor: el panel solo toca con el modo encendido
 		// (y suelta todo al apagarse). Calibrando sigue recibiendo la mano.
 		a.panel.Encender(v.Modo == "activo")
-		a.panel.Cuadro(*paraPanel, !a.flujo.EnPrueba())
+		a.panel.Cuadro(*paraPanel, !a.flujo.EnPrueba() || a.pruebaActivo == pruebaPuntero)
 	}
 	a.registrarEvitadas(rechazos, ahora)
 	a.actualizarAura()
@@ -584,6 +594,12 @@ func (a *App) actualizarAura() {
 	a.mu.Unlock()
 	aura.Actualizar(e)
 }
+
+// Valores de LAZUL_PRUEBA_ACTIVO.
+const (
+	pruebaAura    = "aura"    // la L encendida, el aura sigue a la mano; ni puntero ni toques
+	pruebaPuntero = "puntero" // además el puntero y el imán, nunca toques
+)
 
 const intervaloAura = 40 * time.Millisecond // como máximo 25 actualizaciones/s
 
@@ -879,8 +895,8 @@ func (a *App) medir(ctx context.Context) {
 		a.mu.Lock()
 		n, m, z := a.cuadros, a.conMano, a.enZona
 		sumaMano, sumaPose, sumaManos, poses, nm := a.sumaManoMs, a.sumaPoseMs, a.sumaManos, a.poses, a.metricas
-		busquedas := a.busquedas
-		a.cuadros, a.conMano, a.enZona, a.busquedas = 0, 0, 0, 0
+		busquedas, saltados := a.busquedas, a.saltados
+		a.cuadros, a.conMano, a.enZona, a.busquedas, a.saltados = 0, 0, 0, 0, 0
 		a.sumaManoMs, a.sumaPoseMs, a.sumaManos, a.poses, a.metricas = 0, 0, 0, 0, 0
 		a.fps = float64(n) / 5
 		a.fracMano, a.fracZona = 0, 0
@@ -911,8 +927,8 @@ func (a *App) medir(ctx context.Context) {
 				ei.Encendido, ei.Lecturas, ei.MsLectura, ei.Fallos, ei.Objetivos, ei.Chicos, ei.Ajustes, ei.Dudas)
 		}
 		if n > 0 {
-			decir("cámara: %.1f cuadros/s, mano en %d de %d (%.2f manos), zona en %d; CPU %.1f%% de un núcleo (%.1f%% total), inferencia mano %.1f ms + Pose %.1f ms (cada %.1f cuadros); manos %s, %d búsquedas; MediaPipe %s",
-				float64(n)/5, m, n, manosMedia, z, core, total, manoMs, poseMs, poseCada, a.cfg.Manos, busquedas, a.cfg.Motor)
+			decir("cámara: %.1f cuadros/s, mano en %d de %d (%.2f manos), zona en %d; CPU %.1f%% de un núcleo (%.1f%% total), inferencia mano %.1f ms + Pose %.1f ms (cada %.1f cuadros); manos %s, %d búsquedas; MediaPipe %s; %d saltados por el presupuesto",
+				float64(n)/5, m, n, manosMedia, z, core, total, manoMs, poseMs, poseCada, a.cfg.Manos, busquedas, a.cfg.Motor, saltados)
 			a.reg.Anotar(desktop.Linea{Tipo: desktop.TipoRendimiento, Sesion: a.flujo.Sesion(), Prueba: a.flujo.EnPrueba(),
 				FPS: float64(n) / 5, CPUCore: core, CPUTotal: total, ManoMs: manoMs, PoseMs: poseMs,
 				Manos: manosMedia, PoseCada: poseCada, ModoManos: a.cfg.Manos, Busquedas: busquedas, Motor: a.cfg.Motor})
@@ -962,6 +978,7 @@ func main() {
 	resumen := flag.Bool("resumen", false, "mostrar el resumen del registro y salir")
 	iman := flag.Bool("iman", true, "imán sobre los botones: frenar el puntero sobre los chicos y llevarles el toque que cae casi encima")
 	manos := flag.String("manos", manosBusca, "busca | dos (busca: sigue una mano y busca la segunda cada ~0,5 s; dos: sigue siempre dos, para comparar la CPU)")
+	presupuesto := flag.Float64("presupuesto", nativo.PresupuestoPorDefecto, "MediaPipe nativo: CPU media del proceso en núcleos; si se pasa (el escritorio redibujando frena la inferencia), salta cuadros hasta 15/s (0: sin tope)")
 	mediapipe := flag.String("mediapipe", "auto", "auto | nativo | webview (auto: nativo en Linux con libmediapipe, si no la webview; webview para comparar)")
 	flag.Parse()
 
@@ -972,7 +989,7 @@ func main() {
 		}
 	}
 	if err := correr(opciones{*nombre, *estado, *escucha, *camara, *dispositivo, *modoApp, *abrir, *usarMDNS, *adelantar, *titulo, *reproducir,
-		*grabaciones, *permitir, *mostrarCodigo, *emparejarCon, *codigo, *duracion, *eco, *soloHuella, *resumen, *iman, *manos, *mediapipe}); err != nil {
+		*grabaciones, *permitir, *mostrarCodigo, *emparejarCon, *codigo, *duracion, *eco, *soloHuella, *resumen, *iman, *manos, *mediapipe, *presupuesto}); err != nil {
 		decir("error: %v", err)
 		os.Exit(1)
 	}
@@ -987,6 +1004,7 @@ type opciones struct {
 	duracion                                           time.Duration
 	eco, soloHuella, resumen, iman                     bool
 	manos, mediapipe                                   string
+	presupuesto                                        float64
 }
 
 func correr(o opciones) error {
@@ -1097,7 +1115,7 @@ func correr(o opciones) error {
 	}
 	if modo == "proceso" {
 		if o.mediapipe != motorWebview {
-			m, err := abrirMotorNativo(app, o.dispositivo, o.manos)
+			m, err := abrirMotorNativo(app, o.dispositivo, o.manos, o.presupuesto)
 			switch {
 			case err == nil:
 				defer m.Cerrar()
@@ -1120,10 +1138,23 @@ func correr(o opciones) error {
 		if sis.TactileActions == nil {
 			return errors.New("el modo táctil solo está disponible en Linux y Windows")
 		}
-		app.flujo = &desktop.Tactil{Reg: reg, Acciones: sis.TactileActions, AlEvento: app.ind.Aplicar}
+		tactil := &desktop.Tactil{Reg: reg, Acciones: sis.TactileActions, AlEvento: app.ind.Aplicar}
+		app.flujo = tactil
 		app.panel, err = desktop.NuevoPanel(rutaPanel, sis.AbsolutePointer)
 		if err != nil {
 			decir("aviso: no se cargó la calibración del panel: %v", err)
+		}
+		if p := os.Getenv("LAZUL_PRUEBA_ACTIVO"); p != "" {
+			if p != pruebaAura && p != pruebaPuntero {
+				return fmt.Errorf("LAZUL_PRUEBA_ACTIVO: %q no es %s ni %s", p, pruebaAura, pruebaPuntero)
+			}
+			// Solo para medir: la L ya encendida y en prueba (los gestos no
+			// mandan teclas); el panel nunca toca.
+			app.pruebaActivo = p
+			tactil.ArrancaActivo = true
+			tactil.Prueba(true, time.Now())
+			app.panel.SinToques = true
+			decir("PRUEBA: modo activo sin la L (LAZUL_PRUEBA_ACTIVO=%s), sin toques ni teclas", p)
 		}
 		app.panel.Acciones = sis.TactileActions
 		app.panel.Tactil = sis.TouchScreen

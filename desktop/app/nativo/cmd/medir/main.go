@@ -58,6 +58,7 @@ func main() {
 	poseCada := flag.Int("pose-cada", 0, "cada cuántos cuadros corre Pose (0: el de la app)")
 	manos := flag.String("manos", nativo.ManosBusca, "busca | dos")
 	hilos := flag.Int("hilos", 0, "cpu_num_threads de MediaPipe (0: el suyo)")
+	presupuesto := flag.Float64("presupuesto", nativo.PresupuestoPorDefecto, "CPU media del proceso en núcleos; si se pasa, salta cuadros hasta 15/s (0: sin tope)")
 	vendor := flag.String("vendor", "desktop/app/frontend/vendor", "carpeta de los modelos")
 	flag.Parse()
 
@@ -82,10 +83,10 @@ func main() {
 
 	var mu sync.Mutex
 	midiendo := false
-	cuadros, conMano, poses, busquedas, manosSuma := 0, 0, 0, 0, 0
+	cuadros, conMano, poses, busquedas, manosSuma, saltados := 0, 0, 0, 0, 0, 0
 	var manoMs, poseMs []float64
 	m, err := nativo.Nuevo(nativo.Opciones{Biblioteca: lib, ModeloMano: mano, ModeloPose: pose, Manos: *manos,
-		PoseCada: *poseCada, Hilos: *hilos, Dispositivo: *dispositivo, Clip: *clip,
+		PoseCada: *poseCada, Hilos: *hilos, Presupuesto: *presupuesto, Dispositivo: *dispositivo, Clip: *clip,
 		AlError: func(s string) { fmt.Fprintln(os.Stderr, "error:", s) },
 		AlCuadro: func(c nativo.Cuadro) {
 			mu.Lock()
@@ -104,14 +105,13 @@ func main() {
 				poseMs = append(poseMs, c.PoseMs)
 			}
 			busquedas += c.Busquedas
+			saltados += c.Saltados
 		}})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	defer m.Cerrar()
 	pid := os.Getpid()
-	socketsAntes := nativo.Sockets(pid)
 	if err := m.Encender(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -124,10 +124,20 @@ func main() {
 	cpu0, t0 := cpuSeg(pid)+cpuSeg(ff), time.Now()
 	socketsMax := 0
 	for fin := t0.Add(time.Duration(*seg * float64(time.Second))); time.Now().Before(fin); {
-		time.Sleep(500 * time.Millisecond)
-		socketsMax = max(socketsMax, nativo.Sockets(pid)-socketsAntes, nativo.Sockets(ff))
+		time.Sleep(200 * time.Millisecond)
+		// Sockets de red: este proceso no tiene ninguno propio, así que
+		// cualquiera es del motor (la telemetría de libmediapipe).
+		socketsMax = max(socketsMax, nativo.Sockets(pid), nativo.Sockets(ff))
 	}
 	cpu1, pared := cpuSeg(pid)+cpuSeg(m.PID()), time.Since(t0).Seconds()
+	// libmediapipe manda su telemetría al cerrar los detectores: también se
+	// mira mientras cierra y 2 s después.
+	cerrado := make(chan struct{})
+	go func() { m.Cerrar(); close(cerrado) }()
+	for fin := time.Now().Add(2 * time.Second); time.Now().Before(fin); time.Sleep(20 * time.Millisecond) {
+		socketsMax = max(socketsMax, nativo.Sockets(pid))
+	}
+	<-cerrado
 	mu.Lock()
 	midiendo = false
 	media := func(xs []float64) float64 {
@@ -148,9 +158,10 @@ func main() {
 		"fps":      redondear(float64(cuadros) / pared),
 		"cuadros":  cuadros, "con_mano": conMano,
 		"manos_media": float64(int(float64(manosSuma)/float64(max(cuadros, 1))*100)) / 100,
-		"mano_ms":     redondear(media(manoMs)), "mano_ms_p95": redondear(percentil(manoMs, .95)),
+		"mano_ms":     redondear(media(manoMs)), "mano_ms_p50": redondear(percentil(manoMs, .5)), "mano_ms_p95": redondear(percentil(manoMs, .95)),
 		"pose_ms": redondear(media(poseMs)), "pose_cada": redondear(float64(cuadros) / float64(max(poses, 1))),
 		"modo_manos": *manos, "busquedas": busquedas, "sockets": socketsMax,
+		"presupuesto": *presupuesto, "saltados": saltados,
 	}
 	mu.Unlock()
 	j, _ := json.Marshal(res)

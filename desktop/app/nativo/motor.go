@@ -111,6 +111,7 @@ type Cuadro struct {
 	ManoMs    float64 // inferencia de manos en este cuadro (todos los detectores)
 	PoseMs    float64 // > 0 solo si Pose corrió en este cuadro
 	Busquedas int     // búsquedas de la segunda mano en este cuadro
+	Saltados  int     // cuadros de la cámara saltados por el presupuesto antes de este
 }
 
 // procesador pasa un cuadro RGB por los detectores. No es seguro usarlo desde
@@ -196,12 +197,16 @@ func (p *procesador) paso(rgb []byte, t int64) (Cuadro, error) {
 
 // Opciones del motor.
 type Opciones struct {
-	Biblioteca  string // ruta de libmediapipe (ver Buscar)
-	ModeloMano  []byte // hand_landmarker.task
-	ModeloPose  []byte // pose_landmarker_lite.task
-	Manos       string // ManosBusca (por defecto) o ManosDos
-	PoseCada    int    // 0: PoseCadaPorDefecto
-	Hilos       int    // cpu_num_threads de MediaPipe (0: el suyo)
+	Biblioteca string // ruta de libmediapipe (ver Buscar)
+	ModeloMano []byte // hand_landmarker.task
+	ModeloPose []byte // pose_landmarker_lite.task
+	Manos      string // ManosBusca (por defecto) o ManosDos
+	PoseCada   int    // 0: PoseCadaPorDefecto
+	Hilos      int    // cpu_num_threads de MediaPipe (0: el suyo)
+	// Presupuesto: CPU media que puede gastar el proceso, en núcleos
+	// (PresupuestoPorDefecto en la app). Si se pasa, se saltan cuadros hasta
+	// un mínimo de 15/s. 0: sin tope.
+	Presupuesto float64
 	Dispositivo string // cámara V4L2 (por defecto /dev/video0)
 	// Clip, si no está vacío, se lee en bucle a su ritmo (30 fps) en vez de la
 	// cámara: sirve para medir sin nadie delante.
@@ -397,6 +402,8 @@ func (m *Motor) trabajar(gen int) {
 	m.proc.reiniciar()
 	buf := make([]byte, Ancho*Alto*3)
 	visto, avisado := 0, false
+	lim := limitador{tasa: m.o.Presupuesto}
+	saltados := 0
 	for {
 		m.mu.Lock()
 		for m.gen == gen && m.seqMarco <= visto {
@@ -407,8 +414,13 @@ func (m *Motor) trabajar(gen int) {
 			return
 		}
 		// Si la inferencia se atrasa, se salta a lo último: nunca se acumula retraso.
-		copy(buf, m.marco)
 		visto = m.seqMarco
+		if cpu, ok := cpuProceso(); ok && lim.saltar(time.Now(), cpu) {
+			m.mu.Unlock()
+			saltados++
+			continue
+		}
+		copy(buf, m.marco)
 		m.mu.Unlock()
 
 		c, err := m.proc.paso(buf, time.Since(m.ini).Milliseconds())
@@ -419,6 +431,7 @@ func (m *Motor) trabajar(gen int) {
 			}
 			continue
 		}
+		c.Saltados, saltados = saltados, 0
 		m.publicarVista(buf, c)
 		if m.o.AlCuadro != nil {
 			m.o.AlCuadro(c)

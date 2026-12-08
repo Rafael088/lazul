@@ -64,21 +64,28 @@ func cuadrosDelClip(t *testing.T, n int) [][]byte {
 	return cs
 }
 
-// El video y los puntos nunca salen del equipo: libmediapipe trae la URL de
-// telemetría play.googleapis.com/log y no puede abrir ni un socket.
+// El video y los puntos nunca salen del equipo: libmediapipe trae telemetría
+// (play.googleapis.com/log) que se manda al cerrar los detectores (08-dic:
+// 3-5 conexiones a 172.217.x.x:443 en cada cierre). bloquearla en mp_cargar
+// la corta; esta prueba mira los sockets de red durante la inferencia y
+// también durante y después del cierre, que es cuando la librería llama.
 func TestMediaPipeNativoSinRed(t *testing.T) {
 	lib := bibliotecaDePrueba(t)
 	mano, pose := modelosDePrueba(t)
 	pid := os.Getpid()
-	antes := Sockets(pid)
-	if antes < 0 {
-		t.Fatal("no se pudo leer /proc/self/fd")
+	if s := Sockets(pid); s != 0 {
+		t.Fatalf("antes de cargar la librería ya hay %d socket(s) de red (o no se pudo leer /proc: -1)", s)
 	}
 	m, err := abrirModelos(opcionesModelos{biblioteca: lib, mano: mano, pose: pose})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.cerrar()
+	cerrado := false
+	defer func() {
+		if !cerrado {
+			m.cerrar()
+		}
+	}()
 	p := nuevoProcesador(m, false, 0)
 	cuadros := cuadrosDelClip(t, 90)
 	clip := len(cuadros) > 0
@@ -100,13 +107,21 @@ func TestMediaPipeNativoSinRed(t *testing.T) {
 		if c.PoseMs > 0 {
 			poses++
 		}
-		if s := Sockets(pid); s > antes {
-			t.Fatalf("cuadro %d: el proceso abrió %d socket(s)", i, s-antes)
+		if s := Sockets(pid); s != 0 {
+			t.Fatalf("cuadro %d: el proceso abrió %d socket(s) de red", i, s)
 		}
 	}
-	time.Sleep(time.Second)
-	if s := Sockets(pid); s > antes {
-		t.Fatalf("al terminar: el proceso abrió %d socket(s)", s-antes)
+	// La telemetría sale al cerrar: se mira mientras cierra y 3 s después.
+	hecho := make(chan struct{})
+	go func() { m.cerrar(); close(hecho) }()
+	cerrado = true
+	maxCierre := 0
+	for fin := time.Now().Add(3 * time.Second); time.Now().Before(fin); time.Sleep(20 * time.Millisecond) {
+		maxCierre = max(maxCierre, Sockets(pid))
+	}
+	<-hecho
+	if maxCierre != 0 {
+		t.Fatalf("al cerrar los detectores el proceso abrió %d socket(s) de red (¿telemetría de libmediapipe?)", maxCierre)
 	}
 	if clip && conMano < len(cuadros)*8/10 {
 		t.Fatalf("la mano solo en %d de %d cuadros del clip (mano en todos)", conMano, len(cuadros))
