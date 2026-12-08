@@ -63,11 +63,17 @@ function mostrarIndicador(ind) {
   $("indicador-gesto").textContent = nota;
 }
 
-async function alternarAjuste(on = !vistaCamara) {
-  if (on === vistaCamara) return;
+// pintarAjuste pone la página en ajustes o en indicador sin avisar a Go (lo
+// usa también Go, que abre los ajustes con `lazul -ajustes`).
+function pintarAjuste(on) {
   vistaCamara = on;
   document.body.classList.toggle("camara", vistaCamara);
   $("ajuste").setAttribute("aria-hidden", vistaCamara ? "false" : "true");
+}
+
+async function alternarAjuste(on = !vistaCamara) {
+  if (on === vistaCamara) return;
+  pintarAjuste(on);
   if (hayGo()) {
     try { await go().VistaCamara(vistaCamara); } catch (e) { log("vista de cámara: " + e); }
   }
@@ -281,6 +287,7 @@ async function apagar() {
   $("camara").textContent = "Encender cámara";
   const v = $("video");
   if (v.srcObject) { v.srcObject.getTracks().forEach((t) => t.stop()); v.srcObject = null; }
+  if (cfg && cfg.clip) { v.pause(); v.removeAttribute("src"); v.load(); }
   $("imagen").getContext("2d").clearRect(0, 0, 640, 480);
   puntos().clearRect(0, 0, 640, 480);
   $("sincamara").textContent = "cámara apagada";
@@ -335,13 +342,20 @@ async function bucleNativo(gen) {
 
 // Windows: la webview abre la cámara. Se usa un temporizador, no
 // requestVideoFrameCallback, para que siga dando cuadros con el indicador
-// solo (la vista de cámara oculta no debe parar los gestos).
+// solo (la vista de cámara oculta no debe parar los gestos) y con la ventana
+// escondida (segundo plano: Go le quita el frenado a WebView2). Con
+// LAZUL_CLIP (cfg.clip) reproduce el clip en bucle en vez de la cámara.
 async function bucleWebview(gen) {
   const video = $("video");
   $("imagen").style.display = "none";
-  const st = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 30 } }, audio: false });
-  if (gen !== generacion) { st.getTracks().forEach((t) => t.stop()); return; }
-  video.srcObject = st;
+  if (cfg.clip) {
+    video.src = "/prueba/clip"; video.loop = true; video.muted = true;
+    log("PRUEBA: clip en vez de la cámara");
+  } else {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 30 } }, audio: false });
+    if (gen !== generacion) { st.getTracks().forEach((t) => t.stop()); return; }
+    video.srcObject = st;
+  }
   await video.play();
   $("sincamara").style.display = "none";
   let ultimo = -1;
@@ -363,6 +377,12 @@ async function bucleWebview(gen) {
 function texto(id, t) { const el = $(id); if (el) el.textContent = t; }
 
 function pintarEstado(e) {
+  // Go puede abrir o cerrar los ajustes (lazul -ajustes, un permiso).
+  if (typeof e.ajustes === "boolean" && e.ajustes !== vistaCamara) pintarAjuste(e.ajustes);
+  const arr = e.arranque;
+  $("arranquefila").style.display = arr && arr.disponible ? "block" : "none";
+  if (arr && document.activeElement !== $("arranque")) $("arranque").checked = !!arr.encendido;
+  texto("arranqueestado", arr ? (arr.error || "") : "");
   const panel = e.panel || {};
 	modoEntradaPanel = panel.modo_entrada || "";
 	panelUltimo = panel;
@@ -453,6 +473,9 @@ async function main() {
   $("calibrarpanel").onclick = async () => texto("panelerror", await go().CalibrarPanel());
   $("capturarpanel").onclick = async () => texto("panelerror", await go().CapturarEsquinaPanel());
   $("iman").onchange = async () => texto("panelerror", await go().Iman($("iman").checked));
+  $("arranque").onchange = async () => texto("arranqueestado", await go().Arranque($("arranque").checked));
+  if (cfg.segundo_plano) texto("cerrar-ajuste", "Esconder");
+  if (window.runtime && window.runtime.EventsOn) window.runtime.EventsOn("lazul:vista", (on) => pintarAjuste(!!on));
   $("abrircodigo").onclick = () => go().AbrirCodigo();
   $("emparejar").onclick = async () => {
     $("emparejar").disabled = true;

@@ -65,9 +65,36 @@ el mismo atajo la devuelven a su esquina. La cámara sigue encendida aunque la
 vista esté apagada: encenderla o apagarla es el botón **Apagar cámara** de la
 vista de cámara.
 
-Deja la app **a la vista** (basta el indicador en una esquina): si queda
-escondida en otro espacio o minimizada, el sistema deja de darle cuadros y la
-cámara se detiene.
+### Segundo plano y arranque al iniciar sesión (0.3.0)
+
+`lazul -segundo-plano` corre **sin ventana a la vista**: no hay píldora; lo
+único que aparece encima de todo es el aura, cuando la L enciende el modo
+táctil. Los cuadros siguen igual que con la ventana a la vista (informe
+`docs/informes/2026-12-08-segundo-plano.md`): en Linux porque MediaPipe corre
+en Lazul y la cámara la enciende Go; en Windows porque WebView2 sigue dando
+cuadros con la ventana escondida y Lazul le quita a sus procesos el «modo de
+eficiencia» de Windows 11, que si no gasta más CPU.
+
+| Qué | Cómo |
+| --- | --- |
+| Abrir los ajustes (calibrar, vista de cámara, equipos) | `lazul -ajustes`, o abrir Lazul otra vez: la segunda le pide a la que corre que muestre los ajustes y termina. **Esconder** (o `Esc`) vuelve a esconder la ventana |
+| Cerrarla | **Salir** en los ajustes, `lazul -salir`, o en Linux `systemctl --user stop lazul` |
+| Abrir al iniciar sesión | la casilla **Abrir Lazul al iniciar sesión** de los ajustes, o `lazul -arranque on` |
+| Apagar el arranque | quitar la casilla, o `lazul -arranque off` (Windows: también el Administrador de tareas › Aplicaciones de arranque) |
+| Ver si está encendido | `lazul -arranque estado` |
+
+El arranque usa **el ejecutable desde el que se encendió** (en Linux, el de
+`.dev/app/lazul` si se encendió desde `./dev app`). Linux: escribe
+`~/.config/systemd/user/lazul.service` (atada a `graphical-session.target`,
+la de la sesión de Hyprland con uwsm) y la habilita; apagarlo la deshabilita y
+borra el archivo. Windows: el valor `Lazul` de
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Las dos llevan
+`-segundo-plano`. Las dos apps se comunican por `control.sock` en la carpeta
+de estado: una sola app por usuario.
+
+Sin `-segundo-plano` la app abre como antes, con la píldora. En Linux sin
+`libmediapipe` (MediaPipe en la webview) el segundo plano no está disponible:
+la ventana se queda a la vista, porque WebKitGTK escondida deja de dar cuadros.
 
 ### Hyprland: flotante en todos los espacios
 
