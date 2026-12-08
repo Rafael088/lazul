@@ -8,9 +8,104 @@ package nativo
 
 /*
 #cgo LDFLAGS: -ldl
+#define _GNU_SOURCE
 #include <dlfcn.h>
+#include <link.h>
+#include <netdb.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include "mp.h"
+
+// Telemetría: libmediapipe trae un cliente HTTP (curl dentro de la librería)
+// que al cerrar los detectores manda estadísticas de uso a
+// https://play.googleapis.com/log (visto el 08-dic: 3-5 conexiones TCP a
+// 172.217.x.x:443). Lazul promete que nada sale del equipo, así que se le
+// corta el nombre: la única función de red que la librería pide a libc es
+// getaddrinfo, y en su tabla GOT se cambia por una que siempre falla. Solo
+// afecta a libmediapipe: el resto del proceso resuelve como siempre.
+static int mp_sin_dns(const char* n, const char* s, const struct addrinfo* h, struct addrinfo** r) {
+	(void)n; (void)s; (void)h;
+	if (r) *r = NULL;
+	return EAI_FAIL;
+}
+
+struct mp_relro { uintptr_t base, ini, fin; };
+
+static int mp_buscar_relro(struct dl_phdr_info* info, size_t tam, void* datos) {
+	(void)tam;
+	struct mp_relro* r = datos;
+	if ((uintptr_t)info->dlpi_addr != r->base) return 0;
+	for (int i = 0; i < info->dlpi_phnum; i++) {
+		if (info->dlpi_phdr[i].p_type == PT_GNU_RELRO) {
+			r->ini = r->base + info->dlpi_phdr[i].p_vaddr;
+			r->fin = r->ini + info->dlpi_phdr[i].p_memsz;
+		}
+	}
+	return 1;
+}
+
+#if defined(__x86_64__)
+#define MP_SLOT R_X86_64_JUMP_SLOT
+#define MP_DAT R_X86_64_GLOB_DAT
+#elif defined(__aarch64__)
+#define MP_SLOT R_AARCH64_JUMP_SLOT
+#define MP_DAT R_AARCH64_GLOB_DAT
+#endif
+
+// mp_sin_red devuelve cuántas entradas de getaddrinfo cambió (0: ninguna,
+// y entonces la telemetría no queda cortada).
+static int mp_sin_red(void* h) {
+#if defined(MP_SLOT)
+	struct link_map* lm = NULL;
+	if (dlinfo(h, RTLD_DI_LINKMAP, &lm) != 0 || lm == NULL) return 0;
+	uintptr_t base = lm->l_addr;
+	ElfW(Sym)* sym = NULL;
+	const char* str = NULL;
+	ElfW(Rela)* tablas[2] = {NULL, NULL};
+	size_t tams[2] = {0, 0};
+	for (ElfW(Dyn)* d = lm->l_ld; d->d_tag != DT_NULL; d++) {
+		// glibc ya suma la base a estos punteros en casi todas las
+		// arquitecturas; si no, se suma aquí.
+		uintptr_t p = d->d_un.d_ptr;
+		if (p < base) p += base;
+		switch (d->d_tag) {
+		case DT_SYMTAB: sym = (ElfW(Sym)*)p; break;
+		case DT_STRTAB: str = (const char*)p; break;
+		case DT_JMPREL: tablas[0] = (ElfW(Rela)*)p; break;
+		case DT_PLTRELSZ: tams[0] = d->d_un.d_val; break;
+		case DT_RELA: tablas[1] = (ElfW(Rela)*)p; break;
+		case DT_RELASZ: tams[1] = d->d_un.d_val; break;
+		}
+	}
+	if (sym == NULL || str == NULL) return 0;
+	struct mp_relro relro = {base, 0, 0};
+	dl_iterate_phdr(mp_buscar_relro, &relro);
+	long pagina = sysconf(_SC_PAGESIZE);
+	int n = 0;
+	for (int t = 0; t < 2; t++) {
+		if (tablas[t] == NULL) continue;
+		for (size_t i = 0; i < tams[t] / sizeof(ElfW(Rela)); i++) {
+			ElfW(Rela)* r = &tablas[t][i];
+			unsigned tipo = ELF64_R_TYPE(r->r_info);
+			if (tipo != MP_SLOT && tipo != MP_DAT) continue;
+			if (strcmp(str + sym[ELF64_R_SYM(r->r_info)].st_name, "getaddrinfo") != 0) continue;
+			uintptr_t dir = base + r->r_offset;
+			void* ini = (void*)(dir & ~(uintptr_t)(pagina - 1));
+			if (mprotect(ini, (size_t)pagina, PROT_READ | PROT_WRITE) != 0) return 0;
+			*(void**)dir = (void*)mp_sin_dns;
+			if (dir >= relro.ini && dir < relro.fin) mprotect(ini, (size_t)pagina, PROT_READ);
+			n++;
+		}
+	}
+	return n;
+#else
+	(void)h;
+	return 0;
+#endif
+}
 
 static void* mp_lib;
 static int (*f_img_crear)(int, int, int, const uint8_t*, int, void**, char**);
@@ -32,6 +127,8 @@ static const char* mp_cargar(const char* ruta) {
 	if (mp_lib) return NULL;
 	void* h = dlopen(ruta, RTLD_NOW | RTLD_LOCAL);
 	if (!h) return dlerror();
+	// Sin cortar la telemetría no se usa: mejor la webview que mandar nada fuera.
+	if (mp_sin_red(h) == 0) { dlclose(h); return "no se pudo cortar su telemetría (getaddrinfo)"; }
 	BUSCAR(f_img_crear, "MpImageCreateFromUint8Data");
 	BUSCAR(f_img_liberar, "MpImageFree");
 	BUSCAR(f_err_liberar, "MpErrorFree");

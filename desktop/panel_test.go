@@ -641,3 +641,20 @@ func TestPanelLaLNoLlegaAlPanel(t *testing.T) {
 		t.Fatalf("la L no debe contar como mano en el panel: %+v", e)
 	}
 }
+
+// SinToques (LAZUL_PRUEBA_ACTIVO=puntero): el puntero sigue a la mano, pero
+// el pellizco nunca apoya un dedo ni pulsa el botón.
+func TestPanelSinToquesMueveElPunteroPeroNoToca(t *testing.T) {
+	p, puntero, tactil, _ := panelAlrededorDe(t, manoPanelPrueba(0, 0, .2, false), 1)
+	p.SinToques = true
+	p.Encender(true)
+	for i := 0; i < 10; i++ {
+		p.Cuadro(cuadroPanelPrueba(int64(i)*33, manoPanelPrueba(0, 0, .2, i >= 2)), true)
+	}
+	if len(puntero.puntos) == 0 {
+		t.Fatal("sin toques también debe mover el puntero")
+	}
+	if len(tactil.frames) != 0 || len(puntero.botones) != 0 {
+		t.Fatalf("sin toques tocó: toques %v botones %v", tactil.frames, puntero.botones)
+	}
+}
