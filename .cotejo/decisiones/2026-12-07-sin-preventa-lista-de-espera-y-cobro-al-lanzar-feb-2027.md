@@ -2,8 +2,9 @@
 id: dec-h80x
 fecha: 2026-12-07
 temas: [negocio, preventa, precios]
-estado: propuesta
+estado: aceptada
 autor: agente (acordado con el dueño, 07-dic)
+aceptada_el: 2026-12-08
 ---
 # Sin preventa: lista de espera y cobro al lanzar (feb-2027)
 
