@@ -10,8 +10,10 @@ otros gestos desplazan o cambian de diapositiva. Es la prueba de uso real
 de la 0.2.0 (dec-gzgl). La vista de la cámara queda como opción para acomodarse
 y está apagada por defecto.
 
-Esta interfaz reemplaza la ventana chica fija de la 0.1.0 (cotejo-luzcr0). La
-transferencia entre dos PCs de la 0.1.0 sigue disponible con
+Esta interfaz reemplaza la ventana chica fija de la 0.1.0 (cotejo-luzcr0).
+Agarrar una captura y soltarla en el otro PC funciona también en el modo
+táctil (puño sostenido, ver «Usarla»); el resto de la transferencia de la
+0.1.0 (mandar la ventana activa con la pinza) sigue con
 `./dev app -modo transferencia` (en Windows, `./dev app win -modo transferencia`).
 El táctil virtual de Windows usa `InjectTouchInput` y no necesita pantalla
 táctil (cotejo-ckwoq7, `docs/informes/2026-11-19-tactil-windows.md`).
@@ -125,11 +127,11 @@ Para comprobarlo en caliente:
 hyprctl getoption general:resize_on_border
 ```
 
-## Emparejar los dos PCs (solo para transferencias)
+## Emparejar los dos PCs (para mandar al otro)
 
-El modo táctil actúa en el mismo equipo y no necesita emparejar nada.
-Para usar el modo de transferencia anterior, abre la app con
-`./dev app -modo transferencia` y sigue estos pasos:
+El modo táctil actúa en el mismo equipo y no necesita emparejar nada; para
+agarrar una captura y soltarla en el otro PC (en el modo táctil o con
+`./dev app -modo transferencia`) sigue estos pasos una vez:
 
 En el PC que **recibe** (por ejemplo Windows):
 
@@ -271,6 +273,15 @@ otro también pueda mandarte, empareja al revés.
   y dudas; el registro anota también `iman_frena`. Para un freno o ajuste
   guarda solo el rol genérico y el tamaño del objetivo, nunca texto ni
   posiciones.
+
+- **Agarrar y soltar en el otro PC** (con un equipo emparejado y el modo
+  encendido): cierra el puño dentro del panel, sin pellizcar, y quédate quieto
+  casi un segundo (800 ms): Lazul toma una captura de esta pantalla y la
+  salida dice «Agarrada una captura…». Abre la mano moviéndola hacia un lado
+  (más o menos una palma, puede salir del panel) y la captura llega al otro
+  equipo. Abrirla sin moverla, apagar con la L o pasar 15 s cancela. Mientras
+  la sostienes el panel no toca ni hace gestos. Si el pellizco tenía un dedo
+  apoyado, el puño no cuenta: suelta el pellizco y vuelve a cerrar la mano.
 
 Los gestos se aplican a la ventana que tenga el foco; el panel mueve el
 cursor y el pellizco toca (o usa el respaldo de botón si el táctil no está

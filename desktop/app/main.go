@@ -159,6 +159,9 @@ type App struct {
 	errCam        string
 	tactil        gestures.EstadoTactil
 	ind           *desktop.Indicador
+	// agarre: agarrar y soltar entre equipos dentro del modo táctil (nil en
+	// el de transferencia, donde lo hace Vivo).
+	agarre *desktop.Agarre
 
 	vistaCamara       bool
 	posIndicadorX     int
@@ -293,7 +296,8 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 		// clasificador (no toca ni arrastra). Con el pellizco agarrando,
 		// calibrando o en la prueba de trabajo normal, no cambia de pantalla.
 		e := a.panel.Estado()
-		libre := e.Calibrado && !e.Calibrando && e.Fase != string(gestures.EmbragueAgarrando) && !a.flujo.EnPrueba()
+		libre := e.Calibrado && !e.Calibrando && e.Fase != string(gestures.EmbragueAgarrando) && !a.flujo.EnPrueba() &&
+			!a.agarrando()
 		apagado := !e.Encendido
 		var cambio bool
 		filtrado, cambio = a.pantallas.Cuadro(filtrado, libre, apagado, ahora)
@@ -303,6 +307,10 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 			}
 		}
 	}
+	// Soltar la captura es mover la mano hacia el otro equipo: puede salir
+	// del panel por un lado, así que el agarre ve también las manos de fuera.
+	zona := filtrado
+	agarrando := a.agarrando()
 	if a.panel != nil {
 		var fueraPanel desktop.RechazoPanel
 		cuadroPanel := filtrado
@@ -316,6 +324,13 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 		}
 		cuadroPanel, fueraPanel = a.panel.Filtrar(cuadroPanel)
 		paraPanel = &cuadroPanel
+		if agarrando {
+			// Con la captura agarrada el panel no toca: abrir la mano para
+			// soltar pasa por el pellizco.
+			sinManos := cuadroPanel
+			sinManos.Manos = nil
+			paraPanel = &sinManos
+		}
 		// Una línea por motivo (borde, distancia o palma): así el registro
 		// dice por qué la mano quedó fuera y no solo que quedó fuera.
 		for motivo, n := range fueraPanel.PorMotivo {
@@ -330,6 +345,11 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 			filtrado = cuadroPanel
 		}
 	}
+	enPanel := filtrado
+	if agarrando {
+		// Ni scroll, ni barrido, ni la L mientras se suelta.
+		filtrado.Manos = nil
+	}
 	v := a.flujo.Cuadro(filtrado, ahora)
 	if paraPanel != nil {
 		// La L es el interruptor: el panel solo toca con el modo encendido
@@ -339,6 +359,14 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 	}
 	a.registrarEvitadas(rechazos, ahora)
 	a.actualizarAura()
+	if a.agarre != nil {
+		apoyado := a.panel != nil && a.panel.Estado().Fase == string(gestures.EmbragueAgarrando)
+		ev := a.agarre.Cuadro(desktop.EntradaAgarre{EnPanel: enPanel, Zona: zona, Encendido: v.Modo == "activo",
+			DedoApoyado: apoyado, Prueba: a.flujo.EnPrueba(), Sesion: a.flujo.Sesion()}, ahora)
+		if g, d := desktop.NombresEvento(ev); g != "" {
+			v.Gesto, v.Direccion = g, d
+		}
+	}
 
 	// En modo táctil el indicador lo alimenta desktop.Tactil (AlEvento), que
 	// además ejecuta la acción. En modo transferencia el clasificador táctil
@@ -377,6 +405,9 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 	}
 	return v
 }
+
+// agarrando: hay una captura agarrada en el modo táctil.
+func (a *App) agarrando() bool { return a.agarre != nil && a.agarre.Agarrando() }
 
 // claveRechazo: cómo se anota una mano que quedó fuera de la zona. Resultado
 // dice qué zona la dejó fuera y, cuando se sabe, Motivo dice por qué: en el
@@ -460,6 +491,9 @@ func (a *App) CamaraApagar() {
 		a.cap.apagar()
 	}
 	a.flujo.Parar(time.Now())
+	if a.agarre != nil {
+		a.agarre.Parar(time.Now())
+	}
 	if a.panel != nil {
 		a.panel.Parar()
 		a.panel.Encender(false)
@@ -1105,6 +1139,12 @@ func correr(o opciones) error {
 		}
 	} else {
 		app.flujo = &desktop.Vivo{Reg: reg, AlGesto: app.nucleo.Disparar}
+	}
+	if modoControl == "tactil" {
+		// Agarrar y soltar entre equipos dentro del modo táctil (cotejo-lxghe7):
+		// el puño sostenido sin dedo apoyado agarra; abrir la mano hacia un
+		// lado suelta en el otro equipo.
+		app.agarre = &desktop.Agarre{Reg: reg, AlGesto: app.nucleo.Disparar}
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
