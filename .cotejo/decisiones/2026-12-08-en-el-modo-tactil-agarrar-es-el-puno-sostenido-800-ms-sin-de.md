@@ -2,8 +2,9 @@
 id: dec-604y
 fecha: 2026-12-08
 temas: [gestos, modo-tactil, transferencia]
-estado: propuesta
+estado: aceptada
 autor: opus
+aceptada_el: 2026-12-08
 ---
 # En el modo táctil, agarrar es el puño sostenido 800 ms sin dedo apoyado
 
