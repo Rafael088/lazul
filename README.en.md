@@ -88,8 +88,13 @@ too: all of touch mode is here, nothing cut out. What is configured by hand
 
 For people who don't want to build or configure anything there will be a
 **ready-to-use** version: signed installer, guided calibration, ready gestures
-and profiles, grab and drop between computers, and automatic updates. It's in
-pre-sale.
+and profiles, grab and drop between computers, and automatic updates. It ships
+in February 2027: leave your email at [lazul.app](https://lazul.app) and we'll
+let you know.
+
+Want to set it up yourself with an AI agent? Follow
+[`docs/configurar-con-ia.en.md`](docs/configurar-con-ia.en.md): what to paste
+into the agent to install, calibrate and tune it.
 
 ## For developers
 

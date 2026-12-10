@@ -3,11 +3,14 @@
 Lazul convierte la pantalla de un PC Windows o Linux (Hyprland) en una pantalla
 táctil que se maneja en el aire, con la webcam y sin hardware extra. Es para
 cuando no tienes el ratón a mano (clase, presentar, PC lejos); no promete
-reemplazarlo. La 0.2.0 pasa con los 8 criterios de dec-uaex (`cotejo leer dec-uaex`),
-límite 2026-12-07; antes de eso, ni landing ni video. Agarrar y soltar la
-captura entre equipos funciona también en el modo táctil (0.3.0, cotejo-lxghe7:
-puño sostenido sin dedo apoyado); el gesto 4 sigue solo con `-modo
-transferencia`. No es el núcleo ni se promete todavía (dec-0j4m). El video y los puntos de la mano nunca salen del equipo.
+reemplazarlo. La 0.2.0 se validó con los 8 criterios de dec-uaex (`cotejo leer dec-uaex`;
+el 5, CPU en Linux con navegador, quedó pendiente y lo ataca el MediaPipe nativo de
+dec-st4s). Agarrar y soltar la captura entre equipos funciona también en el modo
+táctil (0.3.0, cotejo-lxghe7: puño sostenido sin dedo apoyado); el gesto 4 sigue
+solo con `-modo transferencia`. Negocio (dec-gsbj, dec-h80x): el repo es gratis
+para quien lo configura con IA (`docs/configurar-con-ia.md`); la edición lista
+para usar se cobra al lanzar (feb-2027), sin preventa. El video y los puntos de la
+mano nunca salen del equipo.
 
 ## Un solo punto de entrada: `./dev`
 
@@ -52,6 +55,7 @@ Go 1.27 (`.tool-versions`), Node 24, `protoc` para `./dev gen`.
 | `core/cmd/receptor/`, `core/cmd/controlador/` | receptor y controlador de verdad para `./dev e2e` | `-permitir HUELLA` da el permiso solo a esa huella (para medir sin nadie) |
 | `platform/real/` | el adaptador del sistema en que corre | |
 | `docs/informes/` | informes de medición (punta a punta: `2026-11-08-punta-a-punta.md`) | |
+| `docs/configurar-con-ia.md` (y `.en.md`) | guía para instalar, calibrar y ajustar Lazul con un agente de IA; `AGENTS.md` apunta a este mapa | si cambian flags, rutas o pasos de instalación, ponerla al día |
 | `gestures/` | `PoseDe` (forma de la mano en un cuadro, `pose.go`), `Clasificar` (máquina de estados pura, `clasificador.go`), `MedidorEmbrague` y `ToquesDe` (pellizco armado → dedos del táctil virtual, `toques.go`), grabaciones y medición | formato en `grabacion.go`; umbrales provisionales hasta medir con las reales |
 | `gestures/sintetica_test.go` | modelo sintético de la mano que genera `gestures/testdata/sinteticas` | tras cambiarlo: `go test ./gestures -run TestSinteticasAlDia -actualizar` |
 | `gestures/cmd/replay/`, `gestures/cmd/grabar/` | `./dev replay` y `./dev grabar` | |
