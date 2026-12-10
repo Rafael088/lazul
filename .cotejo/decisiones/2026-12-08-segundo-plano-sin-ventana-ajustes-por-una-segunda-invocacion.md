@@ -2,8 +2,9 @@
 id: dec-tclr
 fecha: 2026-12-08
 temas: [arquitectura, escritorio, linux, windows]
-estado: propuesta
+estado: aceptada
 autor: opus
+aceptada_el: 2026-12-08
 ---
 # Segundo plano: sin ventana, ajustes por una segunda invocación y arranque apagado por defecto
 
