@@ -1,5 +1,7 @@
 package gestures
 
+import "math"
+
 // visibilidadTorsoMin evita que una conjetura de Pose abra el control. El
 // modelo entrega 0..1; 0,5 conserva oclusiones leves y rechaza puntos que no
 // está viendo de forma fiable.
@@ -124,6 +126,146 @@ func FiltrarPorTorso(c Cuadro) (Cuadro, int) {
 		if ok && dentroConvexo(centroPalma(mano), torso) {
 			filtrado.Manos = append(filtrado.Manos, mano)
 		}
+	}
+	return filtrado, len(c.Manos) - len(filtrado.Manos)
+}
+
+// La cara: MediaPipe Hands confunde a veces la barbilla o la mandíbula con
+// una mano y, si cae dentro del panel, movía el puntero (10-dic). La zona va
+// de oreja a oreja y de la nariz hacia arriba hasta la barbilla, que Pose no
+// da: se estima bajando desde la boca barbillaBajoBoca veces lo que hay de la
+// nariz a la boca (en una cara la boca queda a un tercio de la nariz a la
+// barbilla, o sea 2 veces; con margen, 2,5).
+const (
+	barbillaBajoBoca = 2.5
+	// margenCara ensancha la zona por cada lado, en anchos de cara (de oreja
+	// a oreja): la mandíbula sobresale un poco de las orejas al girar.
+	margenCara = 0.1
+	// caraSinOrejas: sin las dos orejas, el ancho de la cara se toma como
+	// esta fracción del ancho de hombros.
+	caraSinOrejas = 0.45
+)
+
+// zonaCara da el rectángulo de la cara en coordenadas de la imagen. Exige la
+// nariz y la boca fiables; sin ellas no hay zona y no se descarta nada.
+func zonaCara(c *Cuerpo) (min, max punto2, ok bool) {
+	if c == nil {
+		return min, max, false
+	}
+	fiable := func(i int) (punto2, bool) {
+		p := c.Puntos[i]
+		if p.Visibilidad < visibilidadTorsoMin {
+			return punto2{}, false
+		}
+		return punto2{float64(p.X), float64(p.Y)}, true
+	}
+	nariz, ok1 := fiable(Nariz)
+	bi, ok2 := fiable(BocaIzquierda)
+	bd, ok3 := fiable(BocaDerecha)
+	if !ok1 || !ok2 || !ok3 {
+		return min, max, false
+	}
+	bocaY := (bi.y + bd.y) / 2
+	bajada := bocaY - nariz.y
+	if bajada <= 0 {
+		return min, max, false
+	}
+	var izq, der float64
+	oi, ok4 := fiable(OrejaIzquierda)
+	od, ok5 := fiable(OrejaDerecha)
+	switch {
+	case ok4 && ok5:
+		izq, der = math.Min(oi.x, od.x), math.Max(oi.x, od.x)
+	default:
+		hi, ok6 := fiable(HombroIzquierdo)
+		hd, ok7 := fiable(HombroDerecho)
+		if !ok6 || !ok7 {
+			return min, max, false
+		}
+		medio := math.Abs(hd.x-hi.x) * caraSinOrejas / 2
+		izq, der = nariz.x-medio, nariz.x+medio
+	}
+	m := (der - izq) * margenCara
+	return punto2{izq - m, nariz.y - bajada}, punto2{der + m, bocaY + barbillaBajoBoca*bajada}, true
+}
+
+// FiltroCara quita las manos que aparecen sobre la cara (la barbilla tomada
+// por una mano) sin perder la mano de verdad que pasa por delante: una mano
+// en la zona de la cara cuenta si sigue a una mano aceptada hace poco (a
+// menos de radioSeguirCara, una por una), porque venía de fuera. La barbilla
+// nace dentro de la zona y no sigue a ninguna. Una mano que aparece delante
+// de la cara cuenta en cuanto sale de ella.
+type FiltroCara struct {
+	previas []palmaSeguida // palmas aceptadas en el último cuadro con manos
+	tPrevio int64
+}
+
+// palmaSeguida: dónde estaba una palma aceptada y cuánto se movió en el
+// cuadro anterior, para buscarla donde va a estar (al cruzar por encima de la
+// barbilla, la más cercana a la posición vieja puede ser la barbilla).
+type palmaSeguida struct{ p, v punto2 }
+
+const (
+	// radioSeguirCara: cuánto puede moverse la palma entre dos cuadros y
+	// seguir siendo la misma mano (en unidades de la imagen; a 15 fps un
+	// barrido rápido mueve ~0,1).
+	radioSeguirCara = 0.15
+	// msSeguirCara: una mano que se pierde uno o dos cuadros sigue valiendo
+	// como «venía de fuera».
+	msSeguirCara = 300
+)
+
+// Cuadro filtra c y dice cuántas manos quitó.
+func (f *FiltroCara) Cuadro(c Cuadro) (Cuadro, int) {
+	if c.TMs-f.tPrevio > msSeguirCara {
+		f.previas = nil
+	}
+	min, max, hayCara := zonaCara(c.Cuerpo)
+	palmas := make([]punto2, len(c.Manos))
+	for i, m := range c.Manos {
+		palmas[i] = centroPalma(m)
+	}
+	// Cada palma previa justifica a una sola mano: la más cercana primero.
+	sigue := make([]bool, len(c.Manos))
+	de := make([]int, len(c.Manos)) // qué palma previa sigue cada mano
+	usada := make([]bool, len(f.previas))
+	for {
+		mejor, mi, pj := radioSeguirCara, -1, -1
+		for i, p := range palmas {
+			if sigue[i] {
+				continue
+			}
+			for j, q := range f.previas {
+				if d := math.Hypot(p.x-q.p.x-q.v.x, p.y-q.p.y-q.v.y); !usada[j] && d <= mejor {
+					mejor, mi, pj = d, i, j
+				}
+			}
+		}
+		if mi < 0 {
+			break
+		}
+		sigue[mi], usada[pj] = true, true
+		de[mi] = pj
+	}
+	filtrado := c
+	filtrado.Manos = make([]Mano, 0, len(c.Manos))
+	var aceptadas []palmaSeguida
+	for i, m := range c.Manos {
+		p := palmas[i]
+		enCara := hayCara && p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y
+		if enCara && !sigue[i] {
+			continue
+		}
+		filtrado.Manos = append(filtrado.Manos, m)
+		ps := palmaSeguida{p: p}
+		if sigue[i] {
+			q := f.previas[de[i]].p
+			ps.v = punto2{p.x - q.x, p.y - q.y}
+		}
+		aceptadas = append(aceptadas, ps)
+	}
+	if len(c.Manos) > 0 {
+		f.previas, f.tPrevio = aceptadas, c.TMs
 	}
 	return filtrado, len(c.Manos) - len(filtrado.Manos)
 }

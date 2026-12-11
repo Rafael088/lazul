@@ -119,7 +119,7 @@ la mano hacia un lado la suelta en el otro equipo (el soltar de dec-rwrs, que
 ve también la mano fuera del panel). Mientras hay algo agarrado el panel no
 toca, `Tactil` no recibe la mano y los tres dedos no cambian de pantalla;
 apagar el modo o la cámara cancela. Un puño no apoya un dedo nuevo
-(`embrague.go`). Los gestos van a `Nucleo.Disparar` como en transferencia.
+(`embrague.go`), ni la mano que se cierra en puño (`cerrandoPuno`: medio, anular y meñique sin estirar). La captura es la del monitor del panel (`platform.DisplayScreenshot`). Los gestos van a `Nucleo.Disparar` como en transferencia.
 
 Con las manos que pasan el panel corre además `ClasificarTactil`: la L y, con el
 modo encendido, los gestos anteriores al táctil virtual, que siguen activos
@@ -130,7 +130,7 @@ anota en `factibilidad.jsonl`, sin contenido de cámara o pantalla.
 
 ## Cómo se habla todo
 
-Táctil (todo en el equipo): MediaPipe Hands + Pose (Linux: `desktop/app/nativo` en el proceso; Windows: la webview) → filtro de torso →
+Táctil (todo en el equipo): MediaPipe Hands + Pose (Linux: `desktop/app/nativo` en el proceso; Windows: la webview) → filtro de torso → `gestures.FiltroCara` (quita la barbilla tomada por una mano; la mano que viene de fuera cruza la cara) →
 `desktop.Pantallas` (tres dedos) → `Panel.Filtrar` → `desktop.Tactil` (L y gestos)
 → `Panel.Cuadro` (puntero, imán, toques) → `platform`.
 

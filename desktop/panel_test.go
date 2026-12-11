@@ -76,6 +76,9 @@ func manoPanelPrueba(x, y, tam float64, cerrado bool) gestures.Mano {
 	}
 	m.Puntos[gestures.PulgarPunta] = gestures.Punto{X: float32(cx), Y: float32(cy)}
 	m.Puntos[gestures.IndicePunta] = gestures.Punto{X: float32(cx + apertura*tam/math.Sqrt2), Y: float32(cy)}
+	// El medio estirado, como en el pellizco real: con los tres dedos
+	// recogidos la mano se está cerrando en un puño y no apoya.
+	m.Puntos[gestures.MedioPunta] = gestures.Punto{X: float32(cx), Y: float32(cy + 3*medio)}
 	return m
 }
 

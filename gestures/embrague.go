@@ -28,6 +28,12 @@ import (
 //     apoyado bloqueaba el agarre. Sin esto salían 22 de 34 agarres reales,
 //     5 con un dedo apoyado antes; con esto, 27 y 3. Las 145 tomas de
 //     fixtures/pellizco dan la misma PRECISIÓN, TEMBLOR y RETRASO.
+//     Tampoco apoya la mano que se está cerrando (cerrandoPuno): en las
+//     tomas de fixtures/pellizco el pellizco que toca lleva al menos uno de
+//     medio, anular o meñique estirado (69 de 70 apoyos, avance ≥ 0,60
+//     palmas), y los apoyos al cerrar el puño de fixtures/gestos los llevan
+//     todos recogidos (≤ 0,47; 12 de 12). En vivo, el 10-dic, cada agarre
+//     tocaba antes de agarrar.
 //   - Un solo dedo a la vez: mientras una mano pellizca, la otra no se
 //     arma (sin zoom de dos manos, decisión del dueño del 23-nov). Al
 //     soltar, el pellizco que se movió es un arrastre en el eje que más
@@ -189,9 +195,10 @@ type manoMedida struct {
 	dentro     bool
 	dentroReal bool
 	ok         bool
-	// puno: la mano es un puño (PosePuno). Un pellizco que espera apoyar no
-	// se arma con un puño: al cerrar la mano para agarrar (agarre.go) el
-	// pulgar pasa cerca de la punta del índice y apoyaba un dedo sin querer.
+	// puno: la mano es un puño (PosePuno) o se está cerrando en uno (medio,
+	// anular y meñique sin estirar). Un pellizco que espera apoyar no se arma
+	// así: al cerrar la mano para agarrar (agarre.go) el pulgar pasa por la
+	// punta del índice y apoyaba un dedo sin querer.
 	puno bool
 }
 
@@ -207,7 +214,7 @@ func (m *MedidorEmbrague) Cuadro(c Cuadro) ResultadoEmbrague {
 		clave := ClaveMano{Derecha: mano.Derecha, N: vistos[mano.Derecha]}
 		vistos[mano.Derecha]++
 		presentes[clave] = true
-		md := manoMedida{clave: clave, estado: estados[i], puno: PoseDe(mano, c.Aspecto) == PosePuno}
+		md := manoMedida{clave: clave, estado: estados[i], puno: cerrandoPuno(medir(mano, c.Aspecto))}
 		if muestra, ok := MuestraPanelDe(mano, c.Aspecto); ok {
 			mapa := m.panel[clave]
 			if mapa == nil {
@@ -456,4 +463,14 @@ func (m *MedidorEmbrague) Parar() {
 	m.pellizco = NuevoMedidorPellizco(m.Ajustes.Pellizco)
 	m.manos = map[ClaveMano]*estadoManoEmbrague{}
 	m.panel = map[ClaveMano]*MapeadorPanel{}
+}
+
+// cerrandoPuno: la mano es un puño o va hacia uno, porque ni el medio, ni el
+// anular, ni el meñique están estirados. El pellizco del táctil se hace con
+// alguno de ellos estirado (como el «OK»); al cerrar la mano, ninguno.
+func cerrandoPuno(r rasgos) bool {
+	if r.pose == PosePuno {
+		return true
+	}
+	return r.ext[1] <= dedoEstirado && r.ext[2] <= dedoEstirado && r.ext[3] <= dedoEstirado
 }

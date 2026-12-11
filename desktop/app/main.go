@@ -156,6 +156,8 @@ type App struct {
 	pruebaActivo string
 	// pantallas decide qué monitor controla el panel (tres dedos y foco).
 	pantallas *desktop.Pantallas
+	// filtroCara quita la barbilla tomada por una mano (solo en cuadro()).
+	filtroCara gestures.FiltroCara
 	// iman es la asistencia de puntería de nivel 2 (nil si el sistema no
 	// sabe leer los objetivos).
 	iman *desktop.Iman
@@ -360,6 +362,14 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 			rechazos[motivo] = fueraTorso
 		}
 	}
+	if !a.cfg.Reproducir {
+		// La barbilla tomada por una mano no llega al panel (10-dic).
+		var enCara int
+		filtrado, enCara = a.filtroCara.Cuadro(filtrado)
+		if enCara > 0 {
+			rechazos["cara"] = enCara
+		}
+	}
 	if a.panel != nil && a.pantallas != nil {
 		// Los tres dedos se miran antes del panel: la mano puede salir de él
 		// por un lado. La mano en esa pose no sigue al panel ni al
@@ -391,6 +401,7 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 			cuadroPanel = c
 			delete(rechazos, "sin_torso")
 			delete(rechazos, "fuera_torso")
+			delete(rechazos, "cara")
 		}
 		cuadroPanel, fueraPanel = a.panel.Filtrar(cuadroPanel)
 		paraPanel = &cuadroPanel
@@ -1244,7 +1255,13 @@ func correr(o opciones) error {
 		}
 	}
 	app.nucleo, err = desktop.NuevoNucleo(desktop.Opciones{Dir: dirConf, Nombre: o.nombre, Escucha: o.escucha, Sistema: sis, Reg: reg,
-		Permiso: app.pedirPermiso(o.permitir), Adelantar: o.adelantar, MDNS: o.mdns})
+		Permiso: app.pedirPermiso(o.permitir), Adelantar: o.adelantar, MDNS: o.mdns,
+		Pantalla: func() (platform.Display, bool) {
+			if app.pantallas == nil {
+				return platform.Display{}, false
+			}
+			return app.pantallas.Actual()
+		}})
 	if err != nil {
 		return err
 	}
