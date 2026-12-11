@@ -16,13 +16,27 @@ import (
 // captura implementa platform.Screenshot con grim.
 type captura struct{}
 
+var _ platform.DisplayScreenshot = captura{}
+
 func (captura) Capture(ctx context.Context) (platform.Imagen, error) {
 	if err := ctx.Err(); err != nil {
 		return platform.Imagen{}, err
 	}
+	return capturarSalida(ctx, salidaEnfocada(ctx))
+}
 
+// CaptureDisplay captura el monitor d (por su nombre de Hyprland).
+func (captura) CaptureDisplay(ctx context.Context, d platform.Display) (platform.Imagen, error) {
+	if err := ctx.Err(); err != nil {
+		return platform.Imagen{}, err
+	}
+	return capturarSalida(ctx, d.Name)
+}
+
+// capturarSalida corre grim sobre esa salida, o sobre todo si viene vacía.
+func capturarSalida(ctx context.Context, salida string) (platform.Imagen, error) {
 	argumentos := []string{"-"}
-	if salida := salidaEnfocada(ctx); salida != "" {
+	if salida != "" {
 		argumentos = []string{"-o", salida, "-"}
 	}
 	contenido, err := exec.CommandContext(ctx, "grim", argumentos...).Output()

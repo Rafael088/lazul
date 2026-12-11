@@ -3,10 +3,14 @@
 Lazul convierte la pantalla de un PC Windows o Linux (Hyprland) en una pantalla
 táctil que se maneja en el aire, con la webcam y sin hardware extra. Es para
 cuando no tienes el ratón a mano (clase, presentar, PC lejos); no promete
-reemplazarlo. La 0.2.0 pasa con los 8 criterios de dec-uaex (`cotejo leer dec-uaex`),
-límite 2026-12-07; antes de eso, ni landing ni video. Agarrar y soltar entre
-equipos (0.1.0) sigue con `-modo transferencia`: no es el núcleo ni se promete
-todavía (dec-0j4m). El video y los puntos de la mano nunca salen del equipo.
+reemplazarlo. La 0.2.0 se validó con los 8 criterios de dec-uaex (`cotejo leer dec-uaex`;
+el 5, CPU en Linux con navegador, quedó pendiente y lo ataca el MediaPipe nativo de
+dec-st4s). Agarrar y soltar la captura entre equipos funciona también en el modo
+táctil (0.3.0, cotejo-lxghe7: puño sostenido sin dedo apoyado); el gesto 4 sigue
+solo con `-modo transferencia`. Negocio (dec-gsbj, dec-h80x): el repo es gratis
+para quien lo configura con IA (`docs/configurar-con-ia.md`); la edición lista
+para usar se cobra al lanzar (feb-2027), sin preventa. El video y los puntos de la
+mano nunca salen del equipo.
 
 ## Un solo punto de entrada: `./dev`
 
@@ -15,13 +19,13 @@ todavía (dec-0j4m). El video y los puntos de la mano nunca salen del equipo.
 | `./dev check` | formato, vet, compilar, pruebas, proto al día, tipos TS. Debe quedar en verde antes de entregar. |
 | `./dev test [paquetes]` | pruebas de Go (por defecto `./...`) |
 | `./dev contrato` | contrato de `platform` contra el adaptador de este sistema (necesita escritorio); con `LAZUL_CONTRATO_ABRIR=1` también «en vivo»: abre cada navegador y visor instalado con perfil y archivos temporales (Linux: en el espacio 6 sin foco) y comprueba la URL y el documento leídos |
-| `./dev sim [-receptores N] [-mdns]` | controlador + N receptores falsos: descubrir (mDNS en memoria; `-mdns` usa la red), rechazar al no emparejado, código erróneo y caducado, emparejar con permiso, intruso e impostor rechazados, Órdenes por TLS y, al final, de punta a punta con las grabaciones reales (captura por LocalSend, gesto 4 por niveles) |
-| `./dev e2e win\|linux [args]` | de punta a punta entre los 2 PCs de verdad: `win` controla este Linux y recibe Windows (túnel de ssh: el cortafuegos de Windows no deja entrar), `linux` al revés por la red local (puerto 53317). `LAZUL_ABRIR=1` abre de verdad; args del controlador: `-adelantar`, `-intentos N`, `-casos`, `-ventanas` |
-| `./dev replay [-v] [-barrer|-tactil|-toques|-pantalla]` | precisión y falsos positivos del clasificador: grabaciones reales (`fixtures/gestos`) y sintéticas, por separado; `-barrer` prueba varios tiempos de sostén de la L; `-tactil` mide el modo táctil; `-pantalla` mide los tres dedos (cambiar de pantalla) en `fixtures/gestos` y `fixtures/pellizco`; `-toques` mide los toques de `fixtures/pellizco` (embrague y `ToquesDe`): tap, pulsación larga, arrastre y pellizcos descartados por empezar fuera del panel; la última línea, `PRECISIÓN`, es la métrica de cotejo-uy84og (aciertos, falsos, de más, bordes y salto al apoyar, por el mismo recorrido que la app; `gestures/precision_toques.go`) |
+| `./dev sim [-receptores N] [-mdns]` | controlador + N receptores falsos: descubrir (mDNS en memoria; `-mdns` usa la red), rechazar al no emparejado, código erróneo y caducado, emparejar con permiso, intruso e impostor rechazados, Órdenes por TLS y, al final, de punta a punta con las grabaciones reales (captura por LocalSend, gesto 4 por niveles y la captura con el agarre del modo táctil, `captura-tactil`) |
+| `./dev e2e win\|linux [args]` | de punta a punta entre los 2 PCs de verdad: `win` controla este Linux y recibe Windows (túnel de ssh: el cortafuegos de Windows no deja entrar), `linux` al revés por la red local (puerto 53317). `LAZUL_ABRIR=1` abre de verdad; args del controlador: `-adelantar`, `-intentos N`, `-casos captura,gesto4,captura-tactil`, `-ventanas` |
+| `./dev replay [-v] [-barrer|-tactil|-toques|-pantalla|-agarre]` | precisión y falsos positivos del clasificador: grabaciones reales (`fixtures/gestos`) y sintéticas, por separado; `-barrer` prueba varios tiempos de sostén de la L; `-tactil` mide el modo táctil; `-pantalla` mide los tres dedos (cambiar de pantalla) en `fixtures/gestos` y `fixtures/pellizco`; `-agarre` mide agarrar y soltar del modo táctil en las mismas (aciertos, AGARRES FALSOS por clase, dedo apoyado antes; con `-barrer`, varios sostenes del puño); `-toques` mide los toques de `fixtures/pellizco` (embrague y `ToquesDe`): tap, pulsación larga, arrastre y pellizcos descartados por empezar fuera del panel; la última línea, `PRECISIÓN`, es la métrica de cotejo-uy84og (aciertos, falsos, de más, bordes y salto al apoyar, por el mismo recorrido que la app; `gestures/precision_toques.go`) |
 | `./dev grabar` | página en 127.0.0.1:8137 para grabar tomas con la cámara (necesita `prototipos/camara/traer-assets.sh`): los gestos 0.1 y las tomas del modelo nuevo de manipulación directa (pellizco y arrastre, entrar/salir del panel, zoom a dos manos (ya sin gesto, se conservan las tomas), movimiento normal y tres dedos a cada lado) |
 | `./dev pista` | abre en el navegador la pista local de precisión: 14 blancos de distintos tamaños en centro, bordes y esquinas, seguidos de una zona de reposo; descarga el resumen JSON sin datos de cámara |
 | `./dev gen` | regenera `proto/go` y `proto/ts/src` desde `proto/lazul/v1/lazul.proto` |
-| `./dev app [args]` | la app de escritorio (en Linux con gráfica NVIDIA, MediaPipe corre en ella por EGL; `LAZUL_GPU=intel` para la integrada); en Linux y Windows abre el modo táctil y `-modo transferencia` conserva el recorrido entre PCs; `./dev app win` la copia a `%USERPROFILE%\Lazul`; `./dev app resumen` dice las activaciones de los últimos 30 min; `./dev app compilar`; `./dev app e2e win\|linux` prueba la transferencia con grabaciones |
+| `./dev app [args]` | la app de escritorio; en Linux MediaPipe corre dentro del proceso (libmediapipe: la trae `desktop/app/traer-mediapipe.sh` y va junto al ejecutable; `-mediapipe webview` vuelve a la webview, que con NVIDIA usa EGL; `LAZUL_GPU=intel` para la integrada); en Linux y Windows abre el modo táctil y `-modo transferencia` conserva el recorrido entre PCs; `./dev app win` la copia a `%USERPROFILE%\Lazul`; `./dev app resumen` dice las activaciones de los últimos 30 min; `./dev app compilar`; `./dev app e2e win\|linux` prueba la transferencia con grabaciones; `./dev app medir [clip] [s]` mide el motor nativo sin ventana sobre un clip (CPU, fps, sockets); `./dev app paquete` comprime ejecutable + librería; `-segundo-plano` corre sin ventana (solo el aura), `-ajustes`/`-salir` le hablan a la que ya corre por `control.sock`, `-arranque on\|off\|estado` abre al iniciar sesión (unidad systemd de usuario / registro Run) |
 | `./dev win test\|check\|contrato` | copia el árbol al PC Windows (`ssh win`) y corre ahí; `contrato` corre en la sesión del escritorio |
 
 Salida breve: una línea por paso; el registro completo queda en `.dev/<paso>.log`.
@@ -51,6 +55,7 @@ Go 1.27 (`.tool-versions`), Node 24, `protoc` para `./dev gen`.
 | `core/cmd/receptor/`, `core/cmd/controlador/` | receptor y controlador de verdad para `./dev e2e` | `-permitir HUELLA` da el permiso solo a esa huella (para medir sin nadie) |
 | `platform/real/` | el adaptador del sistema en que corre | |
 | `docs/informes/` | informes de medición (punta a punta: `2026-11-08-punta-a-punta.md`) | |
+| `docs/configurar-con-ia.md` (y `.en.md`) | guía para instalar, calibrar y ajustar Lazul con un agente de IA; `AGENTS.md` apunta a este mapa | si cambian flags, rutas o pasos de instalación, ponerla al día |
 | `gestures/` | `PoseDe` (forma de la mano en un cuadro, `pose.go`), `Clasificar` (máquina de estados pura, `clasificador.go`), `MedidorEmbrague` y `ToquesDe` (pellizco armado → dedos del táctil virtual, `toques.go`), grabaciones y medición | formato en `grabacion.go`; umbrales provisionales hasta medir con las reales |
 | `gestures/sintetica_test.go` | modelo sintético de la mano que genera `gestures/testdata/sinteticas` | tras cambiarlo: `go test ./gestures -run TestSinteticasAlDia -actualizar` |
 | `gestures/cmd/replay/`, `gestures/cmd/grabar/` | `./dev replay` y `./dev grabar` | |
@@ -58,8 +63,11 @@ Go 1.27 (`.tool-versions`), Node 24, `protoc` para `./dev gen`.
 | `fixtures/gestos/` | grabaciones reales `*.jsonl` de los gestos 0.1 | las sintéticas van en `gestures/testdata/sinteticas` |
 | `fixtures/pellizco/` | tomas reales del modelo nuevo: cabecera con `toma` (y `panel` si hay calibración) y el estado del pellizco de cada mano por cuadro | se graban con `./dev grabar`; los puntos crudos de las dos manos van siempre |
 | `desktop/` | lógica de la app de escritorio, con pruebas: zona de torso MediaPipe Pose + `Panel` (calibración persistente, puntero absoluto y pellizco → TouchScreen, con respaldo de botón/teclado), `Tactil` (cuadro → acción local, interruptor de la L sin apagado por tiempo y registro), `Indicador` (modo táctil activo/inactivo y destello por gesto), `Vivo` (transferencia anterior), `Registro` y `Resumir` (activaciones falsas/evitadas con el motivo de cada salida del panel — fuera_borde, cerca o lejos — y costo fps/CPU, JSONL en la carpeta de estado), `Iman` (`iman.go`: asistencia de puntería nivel 2 — caché por ventana de los objetivos de `platform.TargetFinder`, freno del puntero sobre los chicos y `AjustarToque`, que no corrige con duda; `-iman=false` lo apaga), `Nucleo` (receptor en :53317 + controlador con el Enrutador, `destinos.json`) | el registro nunca lleva imágenes, posiciones, URL ni rutas (una prueba lo exige); cómo usarla: `desktop/README.md` |
-| `desktop/app/` | la ventana Wails (módulo aparte: cgo y WebKitGTK); abre como indicador pequeño y la vista de cámara es opcional; cámara por ffmpeg en Linux y getUserMedia en Windows; MediaPipe en la webview (`traer-assets.sh`, no se versiona); `frontend/seguimiento.mjs` (puro, con pruebas en `./dev check`) sigue una mano, busca la segunda cada ~0,5 s y fija lado y orden de cada mano; `-manos dos` sigue siempre dos (informe 2026-11-21-cpu-linux; no usar `setOptions`: rehace el grafo y pierde la mano) | sus pruebas corren en `./dev check` y la CI (Linux con GTK 3, WebKitGTK 4.1 y gtk-layer-shell; si faltan, check avisa «omitido app» y en la CI falla; Windows con `CGO_ENABLED=0`); compila con `./dev app compilar` |
-| `herramientas/` | scripts de apoyo (`win-escritorio.ps1`) y `toque-contacto.html`, la página que dice qué área de dedo recibe el navegador y si corrige el toque a blancos chicos | |
+| `desktop/app/nativo/` | MediaPipe nativo de Linux (dec-st4s): `libmediapipe` por dlopen (no se enlaza: compila sin ella y la CI no la tiene), ffmpeg → RGB → Hands (`desktop.SeguirCuadro`) + Pose cada 6 → `gestures.Cuadro`; sirve `/camara/cuadro` (JPEG + `X-Puntos`) solo a la vista de cámara. Presupuesto (`presupuesto.go`, `-presupuesto`, 0,65 núcleos del proceso): si Hyprland redibuja, la inferencia se frena (la iGPU comparte caché y memoria) y se saltan cuadros hasta 15/s. Telemetría: libmediapipe manda estadísticas a play.googleapis.com/log al cerrar los detectores; `mp_cargar` le cambia `getaddrinfo` en su GOT por uno que falla (si no puede, no carga) y `red_test.go` exige cero sockets de red durante la inferencia y el cierre (paso `red-mp` de `./dev check`) | fuera de Linux con cgo, `ErrNoDisponible`; Windows compila con `CGO_ENABLED=0` |
+| `desktop/seguimiento.go` | port en Go de `frontend/seguimiento.mjs` (una mano + búsqueda de la segunda, identidad de lado y orden) para el motor nativo | si cambia uno, cambia el otro; mismas pruebas |
+| `desktop/control.go`, `desktop/arranque.go` | segundo plano (cotejo-a7jcjk): socket de control entre instancias (una app por carpeta de estado) y el texto de la unidad systemd / el valor de Run; quién los escribe: `desktop/app/arranque_*.go`; WebView2 sin frenado: `desktop/app/segundo_plano_windows.go` | puros y con pruebas |
+| `desktop/app/` | la ventana Wails (módulo aparte: cgo y WebKitGTK); abre como indicador pequeño y la vista de cámara es opcional; cámara por ffmpeg en Linux y getUserMedia en Windows; MediaPipe nativo en Linux (`-mediapipe webview` para comparar) y en la webview en Windows (`traer-assets.sh`, no se versiona); `frontend/seguimiento.mjs` (puro, con pruebas en `./dev check`) sigue una mano, busca la segunda cada ~0,5 s y fija lado y orden de cada mano; `-manos dos` sigue siempre dos (informe 2026-11-21-cpu-linux; no usar `setOptions`: rehace el grafo y pierde la mano) | sus pruebas corren en `./dev check` y la CI (Linux con GTK 3, WebKitGTK 4.1 y gtk-layer-shell; si faltan, check avisa «omitido app» y en la CI falla; Windows con `CGO_ENABLED=0`); compila con `./dev app compilar` |
+| `herramientas/` | scripts de apoyo (`win-escritorio.ps1`; `medir-activo-win.sh aura\|apagado [s] [args]`: lo mismo en Windows con el clip en WebM dentro de WebView2 (cotejo-a7jcjk); `medir-activo.sh aura\|puntero\|apagado [s]`: la app completa sobre el clip con la L ya encendida —`LAZUL_CLIP` + `LAZUL_PRUEBA_ACTIVO`, nunca toca— y la CPU, ms, Hyprland e iGPU de esas muestras) y `toque-contacto.html`, la página que dice qué área de dedo recibe el navegador y si corrige el toque a blancos chicos | |
 | `prototipos/camara/` | prueba de cámara medida (módulo aparte) | no romper; fuera de `./dev check` |
 | `.cotejo/` | tareas, decisiones, arquitectura (Cotejo) | se escribe con el CLI `cotejo`, no a mano |
 
@@ -108,6 +116,15 @@ dueño, 23-nov): un solo dedo a la vez; mientras una mano pellizca, el embrague 
 arma la otra. Si TouchScreen no se prepara, `Panel` conserva el botón principal,
 lo muestra y lo registra sin coordenadas. Parar, apagar o recalibrar levanta todas las ranuras.
 
+**Agarrar y soltar en el modo táctil** (dec-604y propuesta, `gestures/agarre.go`,
+`desktop/agarre.go`): con el modo encendido, el puño sostenido 800 ms dentro
+del panel y sin ningún dedo apoyado agarra la captura de esta pantalla; abrir
+la mano hacia un lado la suelta en el otro equipo (el soltar de dec-rwrs, que
+ve también la mano fuera del panel). Mientras hay algo agarrado el panel no
+toca, `Tactil` no recibe la mano y los tres dedos no cambian de pantalla;
+apagar el modo o la cámara cancela. Un puño no apoya un dedo nuevo
+(`embrague.go`), ni la mano que se cierra en puño (`cerrandoPuno`: medio, anular y meñique sin estirar). La captura es la del monitor del panel (`platform.DisplayScreenshot`). Los gestos van a `Nucleo.Disparar` como en transferencia.
+
 Con las manos que pasan el panel corre además `ClasificarTactil`: la L y, con el
 modo encendido, los gestos anteriores al táctil virtual, que siguen activos
 (agarre de pulgar, índice y medio = scroll con la rueda virtual; dos dedos en
@@ -117,7 +134,7 @@ anota en `factibilidad.jsonl`, sin contenido de cámara o pantalla.
 
 ## Cómo se habla todo
 
-Táctil (todo en el equipo): webview (MediaPipe Hands + Pose) → filtro de torso →
+Táctil (todo en el equipo): MediaPipe Hands + Pose (Linux: `desktop/app/nativo` en el proceso; Windows: la webview) → filtro de torso → `gestures.FiltroCara` (quita la barbilla tomada por una mano; la mano que viene de fuera cruza la cara) →
 `desktop.Pantallas` (tres dedos) → `Panel.Filtrar` → `desktop.Tactil` (L y gestos)
 → `Panel.Cuadro` (puntero, imán, toques) → `platform`.
 

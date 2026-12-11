@@ -48,6 +48,11 @@ const (
 // Índices de MediaPipe Pose que delimitan el torso. Los nombres son los de
 // la persona (no los lados de la imagen, que puede venir espejada).
 const (
+	Nariz           = 0
+	OrejaIzquierda  = 7
+	OrejaDerecha    = 8
+	BocaIzquierda   = 9
+	BocaDerecha     = 10
 	HombroIzquierdo = 11
 	HombroDerecho   = 12
 	CaderaIzquierda = 23

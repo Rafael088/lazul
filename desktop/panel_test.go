@@ -76,6 +76,9 @@ func manoPanelPrueba(x, y, tam float64, cerrado bool) gestures.Mano {
 	}
 	m.Puntos[gestures.PulgarPunta] = gestures.Punto{X: float32(cx), Y: float32(cy)}
 	m.Puntos[gestures.IndicePunta] = gestures.Punto{X: float32(cx + apertura*tam/math.Sqrt2), Y: float32(cy)}
+	// El medio estirado, como en el pellizco real: con los tres dedos
+	// recogidos la mano se está cerrando en un puño y no apoya.
+	m.Puntos[gestures.MedioPunta] = gestures.Punto{X: float32(cx), Y: float32(cy + 3*medio)}
 	return m
 }
 
@@ -639,5 +642,22 @@ func TestPanelLaLNoLlegaAlPanel(t *testing.T) {
 	}
 	if e := p.Estado(); e.Dentro || e.Fase != "fuera" {
 		t.Fatalf("la L no debe contar como mano en el panel: %+v", e)
+	}
+}
+
+// SinToques (LAZUL_PRUEBA_ACTIVO=puntero): el puntero sigue a la mano, pero
+// el pellizco nunca apoya un dedo ni pulsa el botón.
+func TestPanelSinToquesMueveElPunteroPeroNoToca(t *testing.T) {
+	p, puntero, tactil, _ := panelAlrededorDe(t, manoPanelPrueba(0, 0, .2, false), 1)
+	p.SinToques = true
+	p.Encender(true)
+	for i := 0; i < 10; i++ {
+		p.Cuadro(cuadroPanelPrueba(int64(i)*33, manoPanelPrueba(0, 0, .2, i >= 2)), true)
+	}
+	if len(puntero.puntos) == 0 {
+		t.Fatal("sin toques también debe mover el puntero")
+	}
+	if len(tactil.frames) != 0 || len(puntero.botones) != 0 {
+		t.Fatalf("sin toques tocó: toques %v botones %v", tactil.frames, puntero.botones)
 	}
 }

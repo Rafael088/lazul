@@ -2,9 +2,9 @@ package main
 
 // En Linux la cámara no la abre la webview (WebKitGTK cuelga con
 // video.srcObject, dec-7tgj) sino ffmpeg en un proceso aparte (V4L2 directo).
-// Go recibe los JPEG por una tubería y la página los pide por el
-// AssetServer; MediaPipe sigue en la webview. Los cuadros solo viven en
-// memoria: nunca se guardan.
+// Con -mediapipe webview, Go recibe los JPEG por una tubería y la página los
+// pide por el AssetServer y corre MediaPipe; por defecto lo hace el motor
+// nativo (nativo.go). Los cuadros solo viven en memoria: nunca se guardan.
 
 import (
 	"bufio"
@@ -174,7 +174,7 @@ func (c *captura) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(jpeg)
 }
 
-func manejador(c *captura) http.Handler {
+func manejador(c fuenteCamara) http.Handler {
 	if c == nil {
 		return nil
 	}

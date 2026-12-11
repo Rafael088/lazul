@@ -270,3 +270,26 @@ func TestTactilSinRuedaVuelveAlScrollPorPasos(t *testing.T) {
 		t.Fatalf("sin rueda debía volver a las flechas: %v", r.hechas)
 	}
 }
+
+// ArrancaActivo (LAZUL_PRUEBA_ACTIVO): el interruptor nace encendido, también
+// después de Parar; la app real arranca apagada.
+func TestTactilArrancaActivoSoloSiSePide(t *testing.T) {
+	ahora := time.Unix(1000, 0)
+	reg, _ := AbrirRegistro(filepath.Join(t.TempDir(), "r.jsonl"))
+	defer reg.Cerrar()
+	normal := &Tactil{Reg: reg, Acciones: &accionesTactilesPrueba{}}
+	normal.Cuadro(gestures.Cuadro{TMs: 0, Aspecto: 1}, ahora)
+	if normal.Activo() {
+		t.Fatal("sin ArrancaActivo arrancó encendido")
+	}
+	v := &Tactil{Reg: reg, Acciones: &accionesTactilesPrueba{}, ArrancaActivo: true}
+	v.Cuadro(gestures.Cuadro{TMs: 0, Aspecto: 1}, ahora)
+	if !v.Activo() {
+		t.Fatal("con ArrancaActivo arrancó apagado")
+	}
+	v.Parar(ahora)
+	v.Cuadro(gestures.Cuadro{TMs: 33, Aspecto: 1}, ahora)
+	if !v.Activo() {
+		t.Fatal("tras Parar volvió apagado")
+	}
+}

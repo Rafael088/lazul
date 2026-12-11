@@ -5,7 +5,7 @@
 //
 //	controlador -receptor HOST:PUERTO -huella HEX [-codigo NNNNNN]
 //	            [-estado DIR] [-grabaciones fixtures/gestos] [-intentos N]
-//	            [-casos captura,gesto4] [-adelantar] [-ventanas real|url:U|archivo:R|app:ID,...]
+//	            [-casos captura,gesto4,captura-tactil] [-adelantar] [-ventanas real|url:U|archivo:R|app:ID,...]
 //	controlador -solo-huella [-estado DIR]
 //
 // -huella es la del receptor (la que daría mDNS): el emparejamiento y cada

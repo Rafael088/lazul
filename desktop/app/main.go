@@ -7,15 +7,19 @@
 // virtual y los otros gestos actúan sobre la ventana con foco);
 // el modo de transferencia anterior sigue disponible con -modo transferencia.
 //
-// La webview abre la cámara (Windows: getUserMedia; Linux: ffmpeg en un
-// proceso aparte, dec-7tgj), corre MediaPipe Hand y Pose Landmarker y le pasa
-// los puntos a Go. La zona torso+panel filtra antes de gestures.Clasificar
+// En Linux la cámara la abre ffmpeg en un proceso aparte (dec-7tgj) y
+// MediaPipe Hand y Pose Landmarker corren dentro de este proceso, con
+// libmediapipe (desktop/app/nativo, dec-st4s); la webview queda para el
+// indicador y la vista de la cámara. En Windows (y en Linux con -mediapipe
+// webview) la webview abre la cámara, corre MediaPipe y le pasa los puntos a
+// Go. Las dos fuentes entran al mismo recorrido: la zona torso+panel filtra antes de gestures.Clasificar
 // (modo táctil) y el Enrutador (0.1.0). La lógica está en desktop (con
 // pruebas); esto es solo la ventana y los enlaces. Cómo usarla:
 // desktop/README.md.
 //
 //	lazul [-nombre N] [-camara auto|webview|proceso|no] [-dispositivo /dev/video0]
 //	      [-modo auto|tactil|transferencia] [-manos busca|dos]
+//	      [-mediapipe auto|nativo|webview]
 //	      [-estado DIR] [-escucha :53317] [-abrir=false] [-mdns=false]
 //
 // Para medir sin nadie delante (./dev app e2e): -reproducir graba1,graba2 pasa
@@ -33,16 +37,20 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Rafael088/lazul/core"
 	"github.com/Rafael088/lazul/desktop"
+	"github.com/Rafael088/lazul/desktop/app/nativo"
 	"github.com/Rafael088/lazul/gestures"
 	"github.com/Rafael088/lazul/platform"
 	"github.com/Rafael088/lazul/platform/real"
@@ -77,12 +85,25 @@ type Config struct {
 	Registro   string `json:"registro"`
 	Modo       string `json:"modo"` // tactil | transferencia
 	Manos      string `json:"manos"`
+	Motor      string `json:"motor"` // dónde corre MediaPipe: nativo | webview
+	// Clip: la webview reproduce LAZUL_CLIP (/prueba/clip) en vez de abrir
+	// la cámara (Windows, para medir sin nadie delante).
+	Clip bool `json:"clip"`
+	// SegundoPlano: sin ventana a la vista; los ajustes se abren con
+	// `lazul -ajustes` y al cerrarlos la ventana se esconde.
+	SegundoPlano bool `json:"segundo_plano"`
 }
 
 // Valores de -manos (los mismos de frontend/seguimiento.mjs).
 const (
-	manosBusca = "busca" // sigue una y busca la segunda cada ~0,5 s
-	manosDos   = "dos"   // siempre numHands 2
+	manosBusca = nativo.ManosBusca // sigue una y busca la segunda cada ~0,5 s
+	manosDos   = nativo.ManosDos   // siempre numHands 2
+)
+
+// Dónde corre MediaPipe (-mediapipe y Config.Motor).
+const (
+	motorNativo  = "nativo"  // en este proceso, con libmediapipe (Linux)
+	motorWebview = "webview" // en la página (Windows, o para comparar en Linux)
 )
 
 // Solicitud de emparejamiento esperando a la persona.
@@ -111,7 +132,9 @@ type Estado struct {
 	Manos     float64                `json:"manos_media"`
 	PoseCada  float64                `json:"pose_cada"`
 	Evitadas  map[string]int         `json:"evitadas"`
-	Camara    string                 `json:"camara"` // error de la cámara, si hay
+	Camara    string                 `json:"camara"`  // error de la cámara, si hay
+	Ajustes   bool                   `json:"ajustes"` // la vista de ajustes está abierta (la página se sincroniza)
+	Arranque  *EstadoArranque        `json:"arranque,omitempty"`
 }
 
 type App struct {
@@ -120,15 +143,21 @@ type App struct {
 	nucleo *desktop.Nucleo
 	flujo  flujoCamara
 	reg    *desktop.Registro
-	cap    *captura
+	cap    fuenteCamara
 	panel  *desktop.Panel
 	// borde apaga general:resize_on_border de Hyprland mientras el panel
 	// está encendido (nil donde el sistema no lo ofrece).
 	borde   *desktop.Borde
 	aura    *Aura
 	entrada entradaVentana
+	// pruebaActivo (LAZUL_PRUEBA_ACTIVO) arranca con la L encendida para medir
+	// sin nadie delante: «aura» sin puntero ni toques, «puntero» con el
+	// puntero y el imán pero sin toques. Vacío en la app real.
+	pruebaActivo string
 	// pantallas decide qué monitor controla el panel (tres dedos y foco).
 	pantallas *desktop.Pantallas
+	// filtroCara quita la barbilla tomada por una mano (solo en cuadro()).
+	filtroCara gestures.FiltroCara
 	// iman es la asistencia de puntería de nivel 2 (nil si el sistema no
 	// sabe leer los objetivos).
 	iman *desktop.Iman
@@ -151,6 +180,7 @@ type App struct {
 	sumaManos     int
 	poses         int
 	busquedas     int
+	saltados      int // cuadros saltados por el presupuesto del motor nativo
 	metricas      int
 	manosMedia    float64
 	poseCada      float64
@@ -159,6 +189,9 @@ type App struct {
 	errCam        string
 	tactil        gestures.EstadoTactil
 	ind           *desktop.Indicador
+	// agarre: agarrar y soltar entre equipos dentro del modo táctil (nil en
+	// el de transferencia, donde lo hace Vivo).
+	agarre *desktop.Agarre
 
 	vistaCamara       bool
 	posIndicadorX     int
@@ -167,7 +200,33 @@ type App struct {
 	ultimoAura        EstadoAura
 	ultimaAura        time.Time
 	tieneUltimoAura   bool
+	// ajustesPendientes: se pidieron los ajustes antes de tener ventana.
+	ajustesPendientes bool
+	// posHypr: dónde estaba el indicador en Hyprland al abrir los ajustes.
+	posHypr    posHypr
+	hayPosHypr bool
+	// argsArranque: lo que se añade a -segundo-plano al encender el arranque.
+	argsArranque []string
+	// arranque: lo que dice el sistema, leído como mucho cada 5 s y solo con
+	// los ajustes abiertos (en Linux pregunta a systemctl).
+	arranque      *EstadoArranque
+	arranqueLeido time.Time
 }
+
+// fuenteCamara es la cámara que abre Go: ffmpeg con los JPEG para la webview
+// (captura) o el motor nativo, que además corre MediaPipe. Los dos sirven
+// /camara/cuadro a la página.
+type fuenteCamara interface {
+	encender() error
+	apagar()
+	http.Handler
+}
+
+// camaraNativa adapta el motor nativo a fuenteCamara.
+type camaraNativa struct{ *nativo.Motor }
+
+func (c camaraNativa) encender() error { return c.Encender() }
+func (c camaraNativa) apagar()         { c.Apagar() }
 
 type flujoCamara interface {
 	Cuadro(gestures.Cuadro, time.Time) desktop.Vista
@@ -190,7 +249,7 @@ func (a *App) MediaPipeListo(delegado string, fallosGPU int, detalle string) {
 	if detalle != "" {
 		decir("MediaPipe: la GPU falló %d vez/veces: %s", fallosGPU, detalle)
 	}
-	l := desktop.Linea{Tipo: desktop.TipoMediaPipe, Resultado: delegado, Cuadros: fallosGPU}
+	l := desktop.Linea{Tipo: desktop.TipoMediaPipe, Resultado: delegado, Cuadros: fallosGPU, Motor: motorWebview}
 	if fallosGPU > 0 {
 		l.Error = "gpu_fallo"
 	}
@@ -239,17 +298,33 @@ func (a *App) Cuadro(cj CuadroJS) {
 		}
 		c.Cuerpo = cuerpo
 	}
+	a.anotarInferencia(cj.ManoMs, cj.PoseMs, len(c.Manos), cj.Busquedas)
+	a.cuadro(c)
+}
+
+// cuadroNativo: lo mismo que Cuadro, desde el motor nativo.
+func (a *App) cuadroNativo(c nativo.Cuadro) {
+	a.anotarInferencia(c.ManoMs, c.PoseMs, len(c.Manos), c.Busquedas)
+	if c.Saltados > 0 {
+		a.mu.Lock()
+		a.saltados += c.Saltados
+		a.mu.Unlock()
+	}
+	a.cuadro(c.Cuadro)
+}
+
+// anotarInferencia suma las métricas de un cuadro para la muestra de rendimiento.
+func (a *App) anotarInferencia(manoMs, poseMs float64, manos, busquedas int) {
 	a.mu.Lock()
-	a.sumaManoMs += cj.ManoMs
-	a.sumaPoseMs += cj.PoseMs
-	a.sumaManos += len(c.Manos)
-	a.busquedas += cj.Busquedas
-	if cj.PoseMs > 0 {
+	a.sumaManoMs += manoMs
+	a.sumaPoseMs += poseMs
+	a.sumaManos += manos
+	a.busquedas += busquedas
+	if poseMs > 0 {
 		a.poses++
 	}
 	a.metricas++
 	a.mu.Unlock()
-	a.cuadro(c)
 }
 
 func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
@@ -287,13 +362,22 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 			rechazos[motivo] = fueraTorso
 		}
 	}
+	if !a.cfg.Reproducir {
+		// La barbilla tomada por una mano no llega al panel (10-dic).
+		var enCara int
+		filtrado, enCara = a.filtroCara.Cuadro(filtrado)
+		if enCara > 0 {
+			rechazos["cara"] = enCara
+		}
+	}
 	if a.panel != nil && a.pantallas != nil {
 		// Los tres dedos se miran antes del panel: la mano puede salir de él
 		// por un lado. La mano en esa pose no sigue al panel ni al
 		// clasificador (no toca ni arrastra). Con el pellizco agarrando,
 		// calibrando o en la prueba de trabajo normal, no cambia de pantalla.
 		e := a.panel.Estado()
-		libre := e.Calibrado && !e.Calibrando && e.Fase != string(gestures.EmbragueAgarrando) && !a.flujo.EnPrueba()
+		libre := e.Calibrado && !e.Calibrando && e.Fase != string(gestures.EmbragueAgarrando) && !a.flujo.EnPrueba() &&
+			!a.agarrando()
 		apagado := !e.Encendido
 		var cambio bool
 		filtrado, cambio = a.pantallas.Cuadro(filtrado, libre, apagado, ahora)
@@ -303,6 +387,10 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 			}
 		}
 	}
+	// Soltar la captura es mover la mano hacia el otro equipo: puede salir
+	// del panel por un lado, así que el agarre ve también las manos de fuera.
+	zona := filtrado
+	agarrando := a.agarrando()
 	if a.panel != nil {
 		var fueraPanel desktop.RechazoPanel
 		cuadroPanel := filtrado
@@ -313,9 +401,17 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 			cuadroPanel = c
 			delete(rechazos, "sin_torso")
 			delete(rechazos, "fuera_torso")
+			delete(rechazos, "cara")
 		}
 		cuadroPanel, fueraPanel = a.panel.Filtrar(cuadroPanel)
 		paraPanel = &cuadroPanel
+		if agarrando {
+			// Con la captura agarrada el panel no toca: abrir la mano para
+			// soltar pasa por el pellizco.
+			sinManos := cuadroPanel
+			sinManos.Manos = nil
+			paraPanel = &sinManos
+		}
 		// Una línea por motivo (borde, distancia o palma): así el registro
 		// dice por qué la mano quedó fuera y no solo que quedó fuera.
 		for motivo, n := range fueraPanel.PorMotivo {
@@ -330,15 +426,28 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 			filtrado = cuadroPanel
 		}
 	}
+	enPanel := filtrado
+	if agarrando {
+		// Ni scroll, ni barrido, ni la L mientras se suelta.
+		filtrado.Manos = nil
+	}
 	v := a.flujo.Cuadro(filtrado, ahora)
 	if paraPanel != nil {
 		// La L es el interruptor: el panel solo toca con el modo encendido
 		// (y suelta todo al apagarse). Calibrando sigue recibiendo la mano.
 		a.panel.Encender(v.Modo == "activo")
-		a.panel.Cuadro(*paraPanel, !a.flujo.EnPrueba())
+		a.panel.Cuadro(*paraPanel, !a.flujo.EnPrueba() || a.pruebaActivo == pruebaPuntero)
 	}
 	a.registrarEvitadas(rechazos, ahora)
 	a.actualizarAura()
+	if a.agarre != nil {
+		apoyado := a.panel != nil && a.panel.Estado().Fase == string(gestures.EmbragueAgarrando)
+		ev := a.agarre.Cuadro(desktop.EntradaAgarre{EnPanel: enPanel, Zona: zona, Encendido: v.Modo == "activo",
+			DedoApoyado: apoyado, Prueba: a.flujo.EnPrueba(), Sesion: a.flujo.Sesion()}, ahora)
+		if g, d := desktop.NombresEvento(ev); g != "" {
+			v.Gesto, v.Direccion = g, d
+		}
+	}
 
 	// En modo táctil el indicador lo alimenta desktop.Tactil (AlEvento), que
 	// además ejecuta la acción. En modo transferencia el clasificador táctil
@@ -377,6 +486,9 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 	}
 	return v
 }
+
+// agarrando: hay una captura agarrada en el modo táctil.
+func (a *App) agarrando() bool { return a.agarre != nil && a.agarre.Agarrando() }
 
 // claveRechazo: cómo se anota una mano que quedó fuera de la zona. Resultado
 // dice qué zona la dejó fuera y, cuando se sabe, Motivo dice por qué: en el
@@ -435,8 +547,9 @@ func (a *App) registrarEvitadas(rechazos map[string]int, ahora time.Time) {
 	}
 }
 
-// CamaraEncender: en Linux arranca ffmpeg (la página pide los cuadros por
-// /camara/cuadro); en Windows la página abre la cámara ella misma.
+// CamaraEncender: en Linux arranca ffmpeg (y, con el motor nativo, MediaPipe;
+// la página pide los cuadros por /camara/cuadro); en Windows la página abre
+// la cámara ella misma.
 func (a *App) CamaraEncender() string {
 	a.mu.Lock()
 	a.errCam = ""
@@ -449,7 +562,7 @@ func (a *App) CamaraEncender() string {
 			return err.Error()
 		}
 	}
-	decir("cámara encendida (%s)", a.cfg.Camara)
+	decir("cámara encendida (%s, MediaPipe %s)", a.cfg.Camara, a.cfg.Motor)
 	return ""
 }
 
@@ -460,6 +573,9 @@ func (a *App) CamaraApagar() {
 		a.cap.apagar()
 	}
 	a.flujo.Parar(time.Now())
+	if a.agarre != nil {
+		a.agarre.Parar(time.Now())
+	}
 	if a.panel != nil {
 		a.panel.Parar()
 		a.panel.Encender(false)
@@ -487,7 +603,7 @@ func (a *App) Estado() Estado {
 	e := Estado{Vista: a.vista, Indicador: vi, Permiso: a.permiso, FPS: a.fps, ConMano: a.fracMano,
 		EnZona: a.fracZona, CPUCore: a.cpuCore, CPUTotal: a.cpuTotal, ManoMs: a.manoMs, PoseMs: a.poseMs,
 		Manos: a.manosMedia, PoseCada: a.poseCada,
-		Evitadas: maps.Clone(a.evitadas), Camara: a.errCam}
+		Evitadas: maps.Clone(a.evitadas), Camara: a.errCam, Ajustes: a.vistaCamara}
 	a.mu.Unlock()
 	e.Red = a.nucleo.Estado()
 	e.Prueba = a.flujo.EnPrueba()
@@ -497,6 +613,9 @@ func (a *App) Estado() Estado {
 	if a.iman != nil {
 		ei := a.iman.Estado(time.Now())
 		e.Iman = &ei
+	}
+	if e.Ajustes {
+		e.Arranque = a.estadoArranque(time.Now())
 	}
 	return e
 }
@@ -544,6 +663,12 @@ func (a *App) actualizarAura() {
 	a.mu.Unlock()
 	aura.Actualizar(e)
 }
+
+// Valores de LAZUL_PRUEBA_ACTIVO.
+const (
+	pruebaAura    = "aura"    // la L encendida, el aura sigue a la mano; ni puntero ni toques
+	pruebaPuntero = "puntero" // además el puntero y el imán, nunca toques
+)
 
 const intervaloAura = 40 * time.Millisecond // como máximo 25 actualizaciones/s
 
@@ -664,6 +789,10 @@ func (a *App) VistaCamara(on bool) string {
 		if ancho, alto, ok := pantallaActual(a.ctx); ok {
 			wruntime.WindowSetPosition(a.ctx, max(0, (ancho-desktop.AnchoAjuste)/2), max(0, (alto-desktop.AltoAjuste)/2))
 		}
+		p, ok := hyprAjustes(true, desktop.AnchoAjuste, desktop.AltoAjuste, posHypr{}, false)
+		a.mu.Lock()
+		a.posHypr, a.hayPosHypr = p, ok
+		a.mu.Unlock()
 	} else {
 		wruntime.WindowSetSize(a.ctx, desktop.AnchoIndicador, desktop.AltoIndicador)
 		a.mu.Lock()
@@ -671,6 +800,21 @@ func (a *App) VistaCamara(on bool) string {
 		a.mu.Unlock()
 		if ok {
 			wruntime.WindowSetPosition(a.ctx, x, y)
+		}
+		a.mu.Lock()
+		p, hayP := a.posHypr, a.hayPosHypr
+		a.hayPosHypr = false
+		a.mu.Unlock()
+		hyprAjustes(false, desktop.AnchoIndicador, desktop.AltoIndicador, p, hayP)
+		if a.cfg.SegundoPlano {
+			// En segundo plano no hay indicador: cerrar los ajustes esconde
+			// la ventana. Los cuadros no dependen de ella (Linux: motor
+			// nativo; Windows: WebView2 sin frenado ni EcoQoS, ver
+			// esconderVentana).
+			esconderVentana(a)
+			a.actualizarAura()
+			decir("vista de cámara false: la ventana se esconde (segundo plano)")
+			return ""
 		}
 		if a.entrada != nil {
 			if err := a.entrada.Camara(false); err != nil {
@@ -803,7 +947,9 @@ func (a *App) pedirPermiso(permitir string) func(context.Context, core.Solicitud
 		a.permiso = p
 		a.mu.Unlock()
 		decir("«%s» %s pide emparejarse: esperando a la persona", s.Nombre, s.Huella.Corta())
-		if a.ctx != nil {
+		if a.cfg.SegundoPlano {
+			a.AbrirAjustes()
+		} else if a.ctx != nil {
 			if a.entrada == nil || a.entrada.Mostrar(a.ctx) != nil {
 				wruntime.WindowUnminimise(a.ctx)
 				wruntime.WindowShow(a.ctx)
@@ -839,8 +985,8 @@ func (a *App) medir(ctx context.Context) {
 		a.mu.Lock()
 		n, m, z := a.cuadros, a.conMano, a.enZona
 		sumaMano, sumaPose, sumaManos, poses, nm := a.sumaManoMs, a.sumaPoseMs, a.sumaManos, a.poses, a.metricas
-		busquedas := a.busquedas
-		a.cuadros, a.conMano, a.enZona, a.busquedas = 0, 0, 0, 0
+		busquedas, saltados := a.busquedas, a.saltados
+		a.cuadros, a.conMano, a.enZona, a.busquedas, a.saltados = 0, 0, 0, 0, 0
 		a.sumaManoMs, a.sumaPoseMs, a.sumaManos, a.poses, a.metricas = 0, 0, 0, 0, 0
 		a.fps = float64(n) / 5
 		a.fracMano, a.fracZona = 0, 0
@@ -871,11 +1017,19 @@ func (a *App) medir(ctx context.Context) {
 				ei.Encendido, ei.Lecturas, ei.MsLectura, ei.Fallos, ei.Objetivos, ei.Chicos, ei.Ajustes, ei.Dudas)
 		}
 		if n > 0 {
-			decir("cámara: %.1f cuadros/s, mano en %d de %d (%.2f manos), zona en %d; CPU %.1f%% de un núcleo (%.1f%% total), inferencia mano %.1f ms + Pose %.1f ms (cada %.1f cuadros); manos %s, %d búsquedas",
-				float64(n)/5, m, n, manosMedia, z, core, total, manoMs, poseMs, poseCada, a.cfg.Manos, busquedas)
+			decir("cámara: %.1f cuadros/s, mano en %d de %d (%.2f manos), zona en %d; CPU %.1f%% de un núcleo (%.1f%% total), inferencia mano %.1f ms + Pose %.1f ms (cada %.1f cuadros); manos %s, %d búsquedas; MediaPipe %s; %d saltados por el presupuesto",
+				float64(n)/5, m, n, manosMedia, z, core, total, manoMs, poseMs, poseCada, a.cfg.Manos, busquedas, a.cfg.Motor, saltados)
+			if v := ventanaVisible(); v != "" && (a.cfg.SegundoPlano || a.cfg.Clip) {
+				decir("ventana %s", v)
+			}
+		}
+		if a.cfg.SegundoPlano {
+			if np := sinAhorroDeEnergia(); np > 0 && n > 0 {
+				decir("segundo plano: %d procesos sin ahorro de energía (EcoQoS)", np)
+			}
 			a.reg.Anotar(desktop.Linea{Tipo: desktop.TipoRendimiento, Sesion: a.flujo.Sesion(), Prueba: a.flujo.EnPrueba(),
 				FPS: float64(n) / 5, CPUCore: core, CPUTotal: total, ManoMs: manoMs, PoseMs: poseMs,
-				Manos: manosMedia, PoseCada: poseCada, ModoManos: a.cfg.Manos, Busquedas: busquedas})
+				Manos: manosMedia, PoseCada: poseCada, ModoManos: a.cfg.Manos, Busquedas: busquedas, Motor: a.cfg.Motor})
 		}
 	}
 }
@@ -922,6 +1076,13 @@ func main() {
 	resumen := flag.Bool("resumen", false, "mostrar el resumen del registro y salir")
 	iman := flag.Bool("iman", true, "imán sobre los botones: frenar el puntero sobre los chicos y llevarles el toque que cae casi encima")
 	manos := flag.String("manos", manosBusca, "busca | dos (busca: sigue una mano y busca la segunda cada ~0,5 s; dos: sigue siempre dos, para comparar la CPU)")
+	presupuesto := flag.Float64("presupuesto", nativo.PresupuestoPorDefecto, "MediaPipe nativo: CPU media del proceso en núcleos; si se pasa (el escritorio redibujando frena la inferencia), salta cuadros hasta 15/s (0: sin tope)")
+	mediapipe := flag.String("mediapipe", "auto", "auto | nativo | webview (auto: nativo en Linux con libmediapipe, si no la webview; webview para comparar)")
+	segundoPlano := flag.Bool("segundo-plano", false, "sin ventana a la vista: solo el aura; los ajustes se abren con `lazul -ajustes` (así arranca al iniciar sesión)")
+	ajustes := flag.Bool("ajustes", false, "abrir los ajustes de la app que ya corre (si no hay ninguna, la abre con los ajustes a la vista)")
+	salir := flag.Bool("salir", false, "cerrar la app que ya corre")
+	esconder := flag.Bool("esconder", false, "cerrar los ajustes de la app que ya corre (en segundo plano, esconde la ventana)")
+	arranque := flag.String("arranque", "", "on | off | estado: abrir Lazul en segundo plano al iniciar sesión (Linux: unidad systemd de usuario; Windows: registro Run)")
 	flag.Parse()
 
 	if *archivoSalida != "" {
@@ -931,7 +1092,8 @@ func main() {
 		}
 	}
 	if err := correr(opciones{*nombre, *estado, *escucha, *camara, *dispositivo, *modoApp, *abrir, *usarMDNS, *adelantar, *titulo, *reproducir,
-		*grabaciones, *permitir, *mostrarCodigo, *emparejarCon, *codigo, *duracion, *eco, *soloHuella, *resumen, *iman, *manos}); err != nil {
+		*grabaciones, *permitir, *mostrarCodigo, *emparejarCon, *codigo, *duracion, *eco, *soloHuella, *resumen, *iman, *manos, *mediapipe, *presupuesto,
+		*segundoPlano, *ajustes, *salir, *esconder, *arranque}); err != nil {
 		decir("error: %v", err)
 		os.Exit(1)
 	}
@@ -945,7 +1107,10 @@ type opciones struct {
 	emparejarCon, codigo                               string
 	duracion                                           time.Duration
 	eco, soloHuella, resumen, iman                     bool
-	manos                                              string
+	manos, mediapipe                                   string
+	presupuesto                                        float64
+	segundoPlano, ajustes, salir, esconder             bool
+	arranque                                           string
 }
 
 func correr(o opciones) error {
@@ -971,6 +1136,35 @@ func correr(o opciones) error {
 		}
 		fmt.Fprintln(salida, desktop.Resumir(ls).Texto())
 		return nil
+	}
+	var argsArranque []string
+	if o.nombre != "" {
+		argsArranque = []string{"-nombre", o.nombre}
+	}
+	if o.arranque != "" {
+		return ordenArranque(o.arranque, argsArranque, salida)
+	}
+	// Una sola app por carpeta de estado: si ya hay una, se le pide lo que
+	// toque y esta termina (abrir Lazul otra vez = abrir sus ajustes).
+	rutaControl := desktop.RutaControl(dirEstado)
+	var control *desktop.Control
+	if !o.soloHuella {
+		orden := desktop.OrdenAjustes
+		if o.salir {
+			orden = desktop.OrdenSalir
+		} else if o.esconder {
+			orden = desktop.OrdenEsconder
+		}
+		switch err := desktop.PedirControl(rutaControl, orden); {
+		case err == nil:
+			decir("la app de Lazul que ya estaba abierta atendió «%s»", orden)
+			return nil
+		case o.salir || o.esconder:
+			decir("no hay ninguna app de Lazul abierta")
+			return nil
+		case !errors.Is(err, desktop.ErrNadieEscucha):
+			return err
+		}
 	}
 	reg, err := desktop.AbrirRegistro(rutaReg)
 	if err != nil {
@@ -1011,16 +1205,35 @@ func correr(o opciones) error {
 	if o.manos != manosBusca && o.manos != manosDos {
 		return fmt.Errorf("-manos: %q no es busca ni dos", o.manos)
 	}
+	if o.mediapipe != "auto" && o.mediapipe != motorNativo && o.mediapipe != motorWebview {
+		return fmt.Errorf("-mediapipe: %q no es auto, nativo ni webview", o.mediapipe)
+	}
+	if o.mediapipe == motorNativo && modo != "proceso" {
+		return fmt.Errorf("-mediapipe nativo necesita la cámara por ffmpeg (-camara proceso, Linux)")
+	}
 	app := &App{
-		cfg:     Config{Camara: modo, Reproducir: len(cs) > 0, SO: runtime.GOOS, Registro: rutaReg, Modo: modoControl, Manos: o.manos},
-		reg:     reg,
-		ind:     &desktop.Indicador{},
-		tactil:  gestures.NuevoEstadoTactil(false, gestures.AjustesTactilesPorDefecto),
-		entrada: nuevaEntradaVentana(),
+		cfg: Config{Camara: modo, Reproducir: len(cs) > 0, SO: runtime.GOOS, Registro: rutaReg, Modo: modoControl, Manos: o.manos,
+			Motor: motorWebview, SegundoPlano: o.segundoPlano},
+		reg:          reg,
+		ind:          &desktop.Indicador{},
+		tactil:       gestures.NuevoEstadoTactil(false, gestures.AjustesTactilesPorDefecto),
+		entrada:      nuevaEntradaVentana(),
+		argsArranque: argsArranque,
 	}
-	if modo == "proceso" {
-		app.cap = nuevaCaptura(o.dispositivo)
+	if !o.soloHuella {
+		control, err = desktop.EscucharControl(rutaControl, app.ordenControl)
+		if errors.Is(err, desktop.ErrYaAbierta) {
+			// Otra app abrió entre la pregunta y ahora.
+			decir("ya hay una app de Lazul abierta")
+			return nil
+		}
+		if err != nil {
+			decir("aviso: sin socket de control (%v): `lazul -ajustes` no llegará a esta app", err)
+		}
+		defer control.Cerrar()
 	}
+	// -ajustes sin ninguna app abierta: esta abre con los ajustes a la vista.
+	app.ajustesPendientes = o.ajustes
 	sis := real.New()
 	if !o.abrir {
 		sis.LaunchApp = anotador{}
@@ -1042,7 +1255,13 @@ func correr(o opciones) error {
 		}
 	}
 	app.nucleo, err = desktop.NuevoNucleo(desktop.Opciones{Dir: dirConf, Nombre: o.nombre, Escucha: o.escucha, Sistema: sis, Reg: reg,
-		Permiso: app.pedirPermiso(o.permitir), Adelantar: o.adelantar, MDNS: o.mdns})
+		Permiso: app.pedirPermiso(o.permitir), Adelantar: o.adelantar, MDNS: o.mdns,
+		Pantalla: func() (platform.Display, bool) {
+			if app.pantallas == nil {
+				return platform.Display{}, false
+			}
+			return app.pantallas.Actual()
+		}})
 	if err != nil {
 		return err
 	}
@@ -1050,14 +1269,71 @@ func correr(o opciones) error {
 		fmt.Fprintln(salida, app.nucleo.Huella())
 		return nil
 	}
+	if modo == "proceso" {
+		if o.mediapipe != motorWebview {
+			m, err := abrirMotorNativo(app, o.dispositivo, o.manos, o.presupuesto)
+			switch {
+			case err == nil:
+				defer m.Cerrar()
+				app.cap = camaraNativa{m}
+				app.cfg.Motor = motorNativo
+				reg.Anotar(desktop.Linea{Tipo: desktop.TipoMediaPipe, Resultado: "CPU", Motor: motorNativo})
+				decir("MediaPipe nativo listo (CPU, Pose cada %d cuadros, manos %s)", m.PoseCada(), o.manos)
+			case o.mediapipe == motorNativo:
+				return fmt.Errorf("-mediapipe nativo: %w", err)
+			default:
+				decir("aviso: MediaPipe nativo no disponible (%v): sigue en la webview", err)
+				reg.Anotar(desktop.Linea{Tipo: desktop.TipoMediaPipe, Resultado: "sin_nativo", Motor: motorWebview})
+			}
+		}
+		if app.cap == nil {
+			app.cap = nuevaCaptura(o.dispositivo)
+		}
+	}
+	var clip string
+	if modo == "webview" {
+		if clip, err = clipWebview(); err != nil {
+			return err
+		}
+		if clip != "" {
+			app.cfg.Clip = true
+			decir("PRUEBA: la webview reproduce el clip %s en vez de abrir la cámara (LAZUL_CLIP)", filepath.Base(clip))
+		}
+	}
+	if app.cfg.SegundoPlano {
+		switch {
+		case runtime.GOOS == "linux" && app.cfg.Motor != motorNativo && modo != "no":
+			// La webview de WebKitGTK escondida deja de dar cuadros: sin el
+			// motor nativo, la ventana se queda a la vista.
+			app.cfg.SegundoPlano = false
+			decir("aviso: -segundo-plano necesita MediaPipe nativo en Linux; la ventana queda a la vista")
+		case prepararSegundoPlano():
+			decir("segundo plano: WebView2 sin frenado de página escondida")
+		default:
+			decir("segundo plano: sin ventana a la vista (los ajustes: lazul -ajustes)")
+		}
+	}
 	if modoControl == "tactil" {
 		if sis.TactileActions == nil {
 			return errors.New("el modo táctil solo está disponible en Linux y Windows")
 		}
-		app.flujo = &desktop.Tactil{Reg: reg, Acciones: sis.TactileActions, AlEvento: app.ind.Aplicar}
+		tactil := &desktop.Tactil{Reg: reg, Acciones: sis.TactileActions, AlEvento: app.ind.Aplicar}
+		app.flujo = tactil
 		app.panel, err = desktop.NuevoPanel(rutaPanel, sis.AbsolutePointer)
 		if err != nil {
 			decir("aviso: no se cargó la calibración del panel: %v", err)
+		}
+		if p := os.Getenv("LAZUL_PRUEBA_ACTIVO"); p != "" {
+			if p != pruebaAura && p != pruebaPuntero {
+				return fmt.Errorf("LAZUL_PRUEBA_ACTIVO: %q no es %s ni %s", p, pruebaAura, pruebaPuntero)
+			}
+			// Solo para medir: la L ya encendida y en prueba (los gestos no
+			// mandan teclas); el panel nunca toca.
+			app.pruebaActivo = p
+			tactil.ArrancaActivo = true
+			tactil.Prueba(true, time.Now())
+			app.panel.SinToques = true
+			decir("PRUEBA: modo activo sin la L (LAZUL_PRUEBA_ACTIVO=%s), sin toques ni teclas", p)
 		}
 		app.panel.Acciones = sis.TactileActions
 		app.panel.Tactil = sis.TouchScreen
@@ -1106,6 +1382,12 @@ func correr(o opciones) error {
 	} else {
 		app.flujo = &desktop.Vivo{Reg: reg, AlGesto: app.nucleo.Disparar}
 	}
+	if modoControl == "tactil" {
+		// Agarrar y soltar entre equipos dentro del modo táctil (cotejo-lxghe7):
+		// el puño sostenido sin dedo apoyado agarra; abrir la mano hacia un
+		// lado suelta en el otro equipo.
+		app.agarre = &desktop.Agarre{Reg: reg, AlGesto: app.nucleo.Disparar}
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1116,7 +1398,7 @@ func correr(o opciones) error {
 	}
 	e := app.nucleo.Estado()
 	decir("huella %s", app.nucleo.Huella())
-	decir("este equipo: «%s» %s · escucha %v · cámara %s · modo %s · registro %s", e.Nombre, e.Huella, e.Direcciones, modo, modoControl, rutaReg)
+	decir("este equipo: «%s» %s · escucha %v · cámara %s · MediaPipe %s · modo %s · registro %s", e.Nombre, e.Huella, e.Direcciones, modo, app.cfg.Motor, modoControl, rutaReg)
 	if e.Error != "" {
 		decir("aviso: %s", e.Error)
 	}
@@ -1159,8 +1441,8 @@ func correr(o opciones) error {
 		MinHeight:   desktop.AltoVentanaMinimo,
 		Frameless:   true,
 		AlwaysOnTop: true,
-		StartHidden: iniciarVentanaOculta,
-		AssetServer: &assetserver.Options{Assets: sub, Handler: manejador(app.cap)},
+		StartHidden: iniciarVentanaOculta || app.cfg.SegundoPlano,
+		AssetServer: &assetserver.Options{Assets: sub, Handler: manejadorApp{cam: manejador(app.cap), clip: clip}},
 		OnStartup: func(c context.Context) {
 			app.ctx = c
 			// Windows arranca oculta: primero limita la region de entrada a la
@@ -1190,8 +1472,42 @@ func correr(o opciones) error {
 					wruntime.Quit(c)
 				}()
 			}
+			// systemctl --user stop (SIGTERM) o Ctrl+C cierran como «Salir»:
+			// se devuelve el borde de Hyprland y se suelta el táctil.
+			go func() {
+				sig := make(chan os.Signal, 1)
+				signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
+				<-sig
+				decir("señal de cierre: salir")
+				wruntime.Quit(c)
+			}()
+			if app.cfg.SegundoPlano && app.cfg.Motor == motorNativo && !app.cfg.Reproducir {
+				// Sin ventana a la vista la página puede no correr: la
+				// cámara la enciende Go (la página, si corre, la encuentra
+				// ya encendida).
+				go app.CamaraEncender()
+			}
+			app.mu.Lock()
+			pendientes := app.ajustesPendientes
+			app.ajustesPendientes = false
+			app.mu.Unlock()
+			if pendientes {
+				go func() {
+					time.Sleep(300 * time.Millisecond)
+					app.AbrirAjustes()
+				}()
+			}
 		},
 		OnDomReady: func(c context.Context) {
+			if app.cfg.SegundoPlano {
+				app.mu.Lock()
+				abierta := app.vistaCamara
+				app.mu.Unlock()
+				if !abierta {
+					esconderVentana(app)
+				}
+				return
+			}
 			if err := app.entrada.Mostrar(c); err != nil {
 				decir("aviso: no se mostro el indicador sin foco: %v", err)
 				wruntime.WindowShow(c)

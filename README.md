@@ -89,8 +89,13 @@ mano (gestos, perfiles por app, varios equipos) lo configuras tú.
 
 Para quien no quiere compilar ni configurar habrá una versión **lista para
 usar**: instalador firmado, calibración guiada, gestos y perfiles listos,
-agarrar y soltar entre equipos y actualizaciones automáticas. Está en
-preventa.
+agarrar y soltar entre equipos y actualizaciones automáticas. Sale en
+febrero de 2027: deja tu correo en [lazul.app](https://lazul.app) para que te
+avisemos.
+
+¿Quieres configurarlo tú con un agente de IA? Sigue
+[`docs/configurar-con-ia.md`](docs/configurar-con-ia.md): qué pegarle al
+agente para instalarlo, calibrarlo y ajustarlo a tu gusto.
 
 ## Para quien programa
 
