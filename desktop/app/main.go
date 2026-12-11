@@ -145,6 +145,11 @@ type App struct {
 	reg    *desktop.Registro
 	cap    fuenteCamara
 	panel  *desktop.Panel
+	// Prototipo de dos manos (LAZUL_DOS_MANOS=1): la primera mano es el
+	// ratón (panel, sin táctil) y la segunda el táctil (panelTactil, sin
+	// cursor). docs/informes/2026-12-11-dos-manos.md.
+	panelTactil *desktop.Panel
+	reparto     desktop.RepartoManos
 	// borde apaga general:resize_on_border de Hyprland mientras el panel
 	// está encendido (nil donde el sistema no lo ofrece).
 	borde   *desktop.Borde
@@ -435,8 +440,17 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 	if paraPanel != nil {
 		// La L es el interruptor: el panel solo toca con el modo encendido
 		// (y suelta todo al apagarse). Calibrando sigue recibiendo la mano.
-		a.panel.Encender(v.Modo == "activo")
-		a.panel.Cuadro(*paraPanel, !a.flujo.EnPrueba() || a.pruebaActivo == pruebaPuntero)
+		encendido := v.Modo == "activo"
+		mover := !a.flujo.EnPrueba() || a.pruebaActivo == pruebaPuntero
+		a.panel.Encender(encendido)
+		if a.panelTactil != nil && !a.panel.Estado().Calibrando {
+			a.panelTactil.Encender(encendido)
+			raton, tactil := a.reparto.Repartir(*paraPanel)
+			a.panel.Cuadro(raton, mover)
+			a.panelTactil.Cuadro(tactil, mover)
+		} else {
+			a.panel.Cuadro(*paraPanel, mover)
+		}
 	}
 	trazar(a, c, len(filtrado.Manos), rechazos, v.Modo, v.Gesto, ahora)
 	a.registrarEvitadas(rechazos, ahora)
@@ -577,6 +591,10 @@ func (a *App) CamaraApagar() {
 	if a.agarre != nil {
 		a.agarre.Parar(time.Now())
 	}
+	if a.panelTactil != nil {
+		a.panelTactil.Parar()
+		a.panelTactil.Encender(false)
+	}
 	if a.panel != nil {
 		a.panel.Parar()
 		a.panel.Encender(false)
@@ -653,6 +671,13 @@ func (a *App) actualizarAura() {
 		e.Activa = e.Activa && p.Encendido
 		e.Agarrando = p.Fase == string(gestures.EmbragueAgarrando)
 		e.Calibrado, e.Dentro, e.X, e.Y = p.Calibrado, p.Dentro || e.Agarrando, p.X, p.Y
+	}
+	if a.panelTactil != nil {
+		// Dos manos: la mano ratón ya tiene el cursor; el aura muestra dónde
+		// va a tocar la otra.
+		pt := a.panelTactil.Estado()
+		e.Agarrando = pt.Fase == string(gestures.EmbragueAgarrando)
+		e.Dentro, e.X, e.Y = pt.Dentro || e.Agarrando, pt.X, pt.Y
 	}
 	a.mu.Lock()
 	ahora := time.Now()
@@ -758,6 +783,11 @@ func (a *App) CapturarEsquinaPanel() string {
 	}
 	if err := a.panel.CapturarEsquina(); err != nil {
 		return err.Error()
+	}
+	if a.panelTactil != nil && a.panel.Estado().Calibrado {
+		if err := a.panelTactil.RecargarCalibracion(); err != nil {
+			decir("aviso: el panel de la segunda mano no tomó la calibración: %v", err)
+		}
 	}
 	return ""
 }
@@ -1353,6 +1383,23 @@ func correr(o opciones) error {
 			if d, ok := app.pantallas.Actual(); ok {
 				decir("el panel controla el monitor %s", d.Name)
 			}
+		}
+		if os.Getenv("LAZUL_DOS_MANOS") == "1" {
+			// La primera mano maneja el cursor y aprieta el botón con el
+			// pellizco (el panel sin táctil); la segunda toca.
+			app.panel.Tactil = nil
+			pt, errT := desktop.NuevoPanel(rutaPanel, nil)
+			if errT != nil {
+				decir("aviso: panel de la segunda mano: %v", errT)
+			}
+			pt.Tactil = sis.TouchScreen
+			pt.Acciones = sis.TactileActions
+			pt.Reg = reg
+			if err := pt.Preparar(); err != nil {
+				decir("aviso: táctil de la segunda mano: %v", err)
+			}
+			app.panelTactil = pt
+			decir("DOS MANOS: la primera mano es el ratón (pellizco = clic) y la segunda toca")
 		}
 		if err := app.panel.Preparar(); err != nil {
 			decir("aviso: %v", err)

@@ -231,6 +231,26 @@ func (p *Panel) CancelarCalibracion() bool {
 	return true
 }
 
+// RecargarCalibracion vuelve a leer panel.json (el panel de la segunda mano
+// lo hace cuando el principal termina de calibrar).
+func (p *Panel) RecargarCalibracion() error {
+	c, err := LeerCalibracionPanel(p.ruta)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c.Version == 0 {
+		return nil
+	}
+	p.levantarDedos()
+	p.calibracion, p.calibrado = c, true
+	p.embrague = gestures.NuevoMedidorEmbrague(c)
+	p.mapeadores = map[gestures.ClaveMano]*gestures.MapeadorPanel{}
+	p.filtro.Reiniciar()
+	return nil
+}
+
 func (p *Panel) muestraEstable() (gestures.MuestraPanel, error) {
 	if len(p.muestras) < muestrasParaEsquina {
 		return gestures.MuestraPanel{}, fmt.Errorf("mantén la mano quieta: faltan %d cuadros", muestrasParaEsquina-len(p.muestras))
