@@ -438,6 +438,7 @@ func (a *App) cuadro(c gestures.Cuadro) desktop.Vista {
 		a.panel.Encender(v.Modo == "activo")
 		a.panel.Cuadro(*paraPanel, !a.flujo.EnPrueba() || a.pruebaActivo == pruebaPuntero)
 	}
+	trazar(a, c, len(filtrado.Manos), rechazos, v.Modo, v.Gesto, ahora)
 	a.registrarEvitadas(rechazos, ahora)
 	a.actualizarAura()
 	if a.agarre != nil {

@@ -78,7 +78,7 @@ activo (5 s), el puño agarra y la pinza arrastrada manda la app; agarrando,
 abrir la mano moviéndola a un lado suelta. La dirección es la de la persona
 (la imagen no se espeja). La L se separa de la pinza (puntas juntas) y de
 señalar (pulgar pegado, a medias o perdido) por el pulgar: lejos del índice,
-a unos 90° y con las puntas separadas. El puño exige el índice de verdad
+a más de 45° (la perspectiva de la cámara cerca cierra los 90°) y con las puntas bien separadas. El puño exige el índice de verdad
 recogido (a medio doblar no lo es) y que el sostén de 150 ms sea al menos 70 %
 puño: dos cuadros sueltos unidos por la gracia no agarran.
 
@@ -152,6 +152,11 @@ el receptor solo lo acepta si llegó entero.
 - El sandbox de los agentes no tiene cámara ni GPU: fps y CPU reales se miden con
   `./dev app` en el escritorio y se leen de `factibilidad.jsonl`
   (`"tipo":"rendimiento"`).
+- Diagnóstico por cuadro: `LAZUL_TRAZA=<archivo.jsonl>` hace que la app escriba
+  en cada cuadro las poses, los 21 puntos de cada mano, la muestra del panel
+  (motivo y profundidad), los hombros y los rechazos (`desktop/app/traza.go`).
+  Lleva posiciones: es solo para depurar en el equipo, nunca va al registro
+  ni al repo.
 - Transferencia, gesto 4. Windows: URL por UI Automation (Firefox y Brave sin probar); documento solo si su ruta va en la línea de órdenes o en el título (Office por COM no). Linux: URL de la sesión guardada del navegador (Chromium y Edge con hasta ~2,5 s de atraso, Firefox y Zen hasta 15 s; privadas nunca). Flatpak/snap sin probar.
 - Transferencia: abrir en pantalla contesta ok tras 25–50 ms de gracia (`esperaLanzar`); un fallo que llega después se pierde.
 
