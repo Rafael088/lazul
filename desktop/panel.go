@@ -212,6 +212,25 @@ func (p *Panel) EmpezarCalibracion() {
 	p.embrague = nil
 }
 
+// CancelarCalibracion abandona una calibración a medias y deja la anterior
+// (si había) tal cual. Cerrar los ajustes la llama: antes la calibración se
+// quedaba «en curso» y el panel no funcionaba hasta terminarla (11-dic).
+func (p *Panel) CancelarCalibracion() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.calibrando {
+		return false
+	}
+	p.levantarDedos()
+	p.calibrando, p.paso, p.muestras, p.aperturas, p.err, p.avisoCalibracion = false, 0, nil, nil, "", ""
+	p.filtro.Reiniciar()
+	p.mapeadores = map[gestures.ClaveMano]*gestures.MapeadorPanel{}
+	if p.calibrado {
+		p.embrague = gestures.NuevoMedidorEmbrague(p.calibracion)
+	}
+	return true
+}
+
 func (p *Panel) muestraEstable() (gestures.MuestraPanel, error) {
 	if len(p.muestras) < muestrasParaEsquina {
 		return gestures.MuestraPanel{}, fmt.Errorf("mantén la mano quieta: faltan %d cuadros", muestrasParaEsquina-len(p.muestras))

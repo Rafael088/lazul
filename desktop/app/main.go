@@ -795,6 +795,9 @@ func (a *App) VistaCamara(on bool) string {
 		a.posHypr, a.hayPosHypr = p, ok
 		a.mu.Unlock()
 	} else {
+		if a.panel != nil && a.panel.CancelarCalibracion() {
+			decir("calibración cancelada al cerrar los ajustes: sigue la anterior")
+		}
 		wruntime.WindowSetSize(a.ctx, desktop.AnchoIndicador, desktop.AltoIndicador)
 		a.mu.Lock()
 		x, y, ok := a.posIndicadorX, a.posIndicadorY, a.tienePosIndicador

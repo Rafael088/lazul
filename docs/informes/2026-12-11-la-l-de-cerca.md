@@ -53,5 +53,5 @@ de señalar es la combinación (pulgar L 0,93 / señalar 0,70; puntas 1,32 /
 - Inclinar la tapa del portátil mete el pecho y las manos en el encuadre
   (hombros de y = +0,38 a +0,22): sin eso, en la posición normal la cámara
   perdía la mano en casi todo el recorrido por las esquinas.
-- Esconder los ajustes con `Esc` a mitad de la calibración la deja «en curso»
-  y el panel no funciona hasta terminarla.
+- ARREGLADO: esconder los ajustes con `Esc` a mitad de la calibración la dejaba «en curso»
+  y el panel no funcionaba hasta terminarla; ahora cerrar los ajustes la cancela y sigue la anterior (`Panel.CancelarCalibracion`).
