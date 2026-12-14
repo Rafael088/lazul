@@ -661,3 +661,25 @@ func TestPanelSinToquesMueveElPunteroPeroNoToca(t *testing.T) {
 		t.Fatalf("sin toques tocó: toques %v botones %v", tactil.frames, puntero.botones)
 	}
 }
+
+func TestPanelCancelarCalibracionAMedias(t *testing.T) {
+	ruta := filepath.Join(t.TempDir(), NombreCalibracionPanel)
+	p, err := NuevoPanel(ruta, &punteroPanelPrueba{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.CancelarCalibracion() {
+		t.Fatal("canceló sin calibración en curso")
+	}
+	p.EmpezarCalibracion()
+	alimentarEsquina(p, muestraPanelPrueba(-1, -.8, .2), 0)
+	if err := p.CapturarEsquina(); err != nil {
+		t.Fatal(err)
+	}
+	if !p.CancelarCalibracion() {
+		t.Fatal("no canceló la calibración a medias")
+	}
+	if e := p.Estado(); e.Calibrando || e.Paso != 0 || e.Calibrado {
+		t.Fatalf("tras cancelar sin calibración previa: %+v", e)
+	}
+}

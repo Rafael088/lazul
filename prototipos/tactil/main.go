@@ -222,6 +222,16 @@ func (t *tactil) trazo(a, b []punto, dur time.Duration) {
 	t.cuadro(make([]*punto, ranuras), abajo)
 }
 
+// guion apoya, mueve o levanta cada ranura según lo que diga f en cada paso.
+func (t *tactil) guion(total time.Duration, f func(time.Duration) []*punto) {
+	abajo := make([]bool, ranuras)
+	for e := time.Duration(0); e <= total; e += paso {
+		t.cuadro(f(e), abajo)
+		time.Sleep(paso)
+	}
+	t.cuadro(make([]*punto, ranuras), abajo)
+}
+
 func num(s []string, i int, def float64) float64 {
 	if i >= len(s) {
 		return def
@@ -259,6 +269,42 @@ func (t *tactil) orden(a []string) error {
 			[]punto{{p.x - d0, p.y}, {p.x + d0, p.y}},
 			[]punto{{p.x - d1, p.y}, {p.x + d1, p.y}},
 			ms(num(a, 5, 600)))
+	case "dos":
+		// Dos toques a la vez, uno en cada punto (dos manos tocando).
+		q := punto{num(a, 3, .75), num(a, 4, .5)}
+		t.trazo([]punto{p, q}, []punto{p, q}, ms(num(a, 5, 80)))
+	case "sostener":
+		// Dedo 1 apoyado y quieto en p; a mitad, el dedo 2 toca en q (una mano
+		// sostiene, la otra hace clic).
+		q := punto{num(a, 3, .75), num(a, 4, .5)}
+		total := ms(num(a, 5, 1500))
+		t.guion(total, func(e time.Duration) []*punto {
+			d := []*punto{&p, nil}
+			if e >= total/3 && e < total/3+ms(80) {
+				d[1] = &q
+			}
+			return d
+		})
+	case "dosarrastres":
+		// Dos arrastres verticales a la vez, cada uno en su punto.
+		q := punto{num(a, 3, .75), num(a, 4, .7)}
+		dy := num(a, 5, -.4)
+		dur := ms(num(a, 6, 400))
+		t.trazo([]punto{p, q}, []punto{{p.x, p.y + dy}, {q.x, q.y + dy}}, dur)
+	case "escalonado":
+		// Como dos, pero el dedo 2 se apoya desfase ms después que el 1.
+		q := punto{num(a, 3, .75), num(a, 4, .5)}
+		dur, desfase := ms(num(a, 5, 120)), ms(num(a, 6, 30))
+		t.guion(dur+desfase, func(e time.Duration) []*punto {
+			d := []*punto{nil, nil}
+			if e < dur {
+				d[0] = &p
+			}
+			if e >= desfase {
+				d[1] = &q
+			}
+			return d
+		})
 	case "esperar":
 		time.Sleep(ms(num(a, 1, 500)))
 	default:
@@ -269,7 +315,7 @@ func (t *tactil) orden(a []string) error {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "uso: tactil tap|doble|largo|arrastrar|pellizco|guion ...")
+		fmt.Fprintln(os.Stderr, "uso: tactil tap|doble|largo|arrastrar|pellizco|dos|sostener|dosarrastres|guion ...")
 		os.Exit(2)
 	}
 	t, err := crear()

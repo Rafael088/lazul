@@ -41,17 +41,21 @@ const (
 	// Pulgar fuera: su punta lejos del nudillo del índice; en la L, bien
 	// lejos. Por debajo de pulgarPegado cuenta como pegado (puño).
 	pulgarFuera  = 0.50
-	pulgarL      = 0.65
+	pulgarL      = 0.75
 	pulgarPegado = 0.55
-	// Ángulo entre el pulgar (base 1 → punta 4) y el índice (5→8) en la L:
-	// cerca de 90°. Es lo que la separa de señalar con el pulgar a medio
-	// salir (unos 45°). Se mide desde la base, no desde el nudillo, porque
-	// el vector es más largo y el ruido lo tuerce menos.
-	anguloLMin = 60
+	// Ángulo entre el pulgar (base 1 → punta 4) y el índice (5→8) en la L.
+	// Se mide desde la base, no desde el nudillo, porque el vector es más
+	// largo y el ruido lo tuerce menos. Era 60°: con la cámara del portátil
+	// cerca y desde abajo, la perspectiva cierra el ángulo y la L natural
+	// mide unos 44° (mediana, 11-dic); señalar, unos 31°. Bajar el ángulo
+	// solo no basta: lo que separa las dos es el ángulo junto con el pulgar
+	// lejos del nudillo (L 0,93 / señalar 0,70) y las puntas separadas
+	// (1,32 / 1,09). Barrido y medición: docs/informes/2026-12-11-la-l-de-cerca.md.
+	anguloLMin = 45
 	anguloLMax = 125
 	// En la L las puntas están bien separadas; en la pinza, juntas. Lo que
 	// queda entre los dos (la «C») no es ninguna de las dos.
-	puntasL     = 0.90
+	puntasL     = 1.15
 	puntasPinza = 0.30
 	// En la pinza el índice no está recogido del todo (si no, es un puño).
 	indicePinzaMin = -0.10
