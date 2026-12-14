@@ -1,0 +1,5 @@
+.venv/
+go/lib/
+go/medir
+clips/
+resultados/

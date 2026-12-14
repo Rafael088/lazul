@@ -82,8 +82,22 @@ func (captura) Capture(ctx context.Context) (platform.Imagen, error) {
 	if ok == 0 {
 		return platform.Imagen{}, fmt.Errorf("consultar monitor: %w", err)
 	}
-	ancho := int(info.monitor.derecha - info.monitor.izquierda)
-	alto := int(info.monitor.abajo - info.monitor.arriba)
+	return capturarRect(ctx, int(info.monitor.izquierda), int(info.monitor.arriba),
+		int(info.monitor.derecha-info.monitor.izquierda), int(info.monitor.abajo-info.monitor.arriba))
+}
+
+var _ platform.DisplayScreenshot = captura{}
+
+// CaptureDisplay captura el rectángulo del monitor d (coordenadas del escritorio).
+func (captura) CaptureDisplay(ctx context.Context, d platform.Display) (platform.Imagen, error) {
+	if err := ctx.Err(); err != nil {
+		return platform.Imagen{}, err
+	}
+	return capturarRect(ctx, d.X, d.Y, d.Width, d.Height)
+}
+
+// capturarRect copia ese rectángulo del escritorio a un PNG.
+func capturarRect(ctx context.Context, x, y, ancho, alto int) (platform.Imagen, error) {
 	if ancho <= 0 || alto <= 0 {
 		return platform.Imagen{}, fmt.Errorf("monitor con tamaño inválido %dx%d", ancho, alto)
 	}
@@ -113,9 +127,9 @@ func (captura) Capture(ctx context.Context) (platform.Imagen, error) {
 			selectObjectCaptura.Call(memoria, anterior)
 		}
 	}()
-	ok, _, err = bitBltCaptura.Call(
+	ok, _, err := bitBltCaptura.Call(
 		memoria, 0, 0, uintptr(ancho), uintptr(alto), pantalla,
-		uintptr(info.monitor.izquierda), uintptr(info.monitor.arriba), srccopy|captureblt,
+		uintptr(x), uintptr(y), srccopy|captureblt,
 	)
 	if ok == 0 {
 		return platform.Imagen{}, fmt.Errorf("copiar pantalla al bitmap: %w", err)

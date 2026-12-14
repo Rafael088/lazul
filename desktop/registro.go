@@ -99,6 +99,9 @@ type Linea struct {
 	// Busquedas: cuántas veces se buscó la segunda en esa muestra.
 	ModoManos string `json:"modo_manos,omitempty"`
 	Busquedas int    `json:"busquedas,omitempty"`
+	// Motor: en rendimiento y mediapipe, dónde corre MediaPipe: «nativo»
+	// (dentro del proceso de Lazul, Linux, dec-st4s) o «webview».
+	Motor string `json:"motor,omitempty"`
 	// Prueba: en la prueba de trabajo normal (toda activación cuenta como
 	// falsa y no se manda nada).
 	Prueba bool `json:"prueba,omitempty"`

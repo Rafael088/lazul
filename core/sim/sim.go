@@ -376,10 +376,16 @@ func puntaAPunta(ctx context.Context, o Opciones, out io.Writer, ctrl *core.Iden
 		{ID: "obsidian", Nombre: "obsidian"},
 	}
 	antes := len(b.falso.Abiertas())
-	casos := ensayo.Correr(ctx, e, gs, ensayo.Opciones{Max: o.Intentos, Casos: []string{"captura", "gesto4"},
+	casos := ensayo.Correr(ctx, e, gs, ensayo.Opciones{Max: o.Intentos, Casos: []string{"captura", "gesto4", "captura-tactil"},
 		Antes: func(_ string, i int) { local.PonerApp(ventanas[i%len(ventanas)]) }}, out)
 	fmt.Fprintf(out, "punta a punta (simulado: 2 procesos en este equipo, TLS por 127.0.0.1, %s): grabaciones reales de %s\n", b.nombre, o.Grabaciones)
 	ensayo.Resumen(out, casos)
+	for _, c := range casos {
+		// El modo táctil (cotejo-lxghe7) tiene que llevar capturas de verdad.
+		if c.Nombre == "captura-tactil" && c.Ejecutados == 0 {
+			return fmt.Errorf("punta a punta: captura en el modo táctil sin ninguna ejecutada (%d intentos)", c.Intentos)
+		}
+	}
 
 	// Lo que abrió b: cada nivel tiene que haber caído donde debía.
 	vistos := map[string]bool{}

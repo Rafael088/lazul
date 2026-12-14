@@ -16,6 +16,8 @@
 #   ./dev app win [args]     la compila, la copia al PC Windows y la abre en su escritorio
 #   ./dev app resumen        activaciones de los últimos 30 min de uso (registro local)
 #   ./dev app compilar       compila la app para Linux y Windows (sin abrirla)
+#   ./dev app medir [clip] [segundos] [args]  MediaPipe nativo sin ventana: CPU, fps y sockets
+#   ./dev app paquete        lazul + libmediapipe.so comprimidos (.dev/app/lazul-linux.tar.zst)
 #   ./dev app e2e win|linux  la app en los 2 PCs con grabaciones en vez de cámara
 #   ./dev camara-cpu [segundos] [nombre]  desglose CPU antes/después en NVIDIA
 set -uo pipefail
@@ -118,8 +120,17 @@ app_test() {
 	if [ "$(go env GOOS)" = windows ]; then
 		(cd desktop/app && CGO_ENABLED=0 go vet -tags desktop,production ./... && CGO_ENABLED=0 go_test -tags desktop,production ./...)
 	else
-		(cd desktop/app && go vet -tags desktop,production,webkit2_41 ./... && go_test -tags desktop,production,webkit2_41 ./...)
+		(cd desktop/app && go vet -tags desktop,production,webkit2_41 ./... && go_test -tags desktop,production,webkit2_41 -skip TestMediaPipeNativo ./...)
 	fi
+}
+
+# MediaPipe nativo (Linux, dec-st4s): con la librería de verdad, ningún socket
+# (trae la URL de telemetría play.googleapis.com/log), la mano en el clip y el
+# motor completo (ffmpeg, vista, apagar y encender) si está el clip.
+hay_mp() { [ -f desktop/app/lib/libmediapipe.so ] && [ -f desktop/app/frontend/vendor/hand_landmarker.task ] && [ -f desktop/app/frontend/vendor/pose_landmarker_lite.task ]; }
+mp_red() {
+	(cd desktop/app && go test -count=1 -v -tags desktop,production,webkit2_41 -run TestMediaPipeNativo ./nativo) | grep -v -E '^(INFO|WARNING|[WIE]0000|=== Source|third_party/)' || return 1
+	grep -q -- '--- PASS: TestMediaPipeNativoSinRed' .dev/red-mp.log
 }
 
 pista_check() {
@@ -141,6 +152,11 @@ cmd_check() {
 		fallo=1
 	else
 		echo "omitido app        (faltan GTK 3, WebKitGTK 4.1 o gtk-layer-shell: pkg-config no los encuentra)"
+	fi
+	if [ "$(go env GOOS)" = linux ] && hay_mp && app_libs_linux; then
+		paso red-mp mp_red || fallo=1
+	elif [ "$(go env GOOS)" = linux ]; then
+		echo "omitido red-mp     (sin libmediapipe o sin modelos: desktop/app/traer-mediapipe.sh y traer-assets.sh)"
 	fi
 	if command -v node >/dev/null; then
 		paso pista pista_check || fallo=1
@@ -336,7 +352,13 @@ app_assets() {
 		[ -f desktop/app/frontend/vendor/hand_landmarker.task ] &&
 		[ -f desktop/app/frontend/vendor/pose_landmarker_lite.task ] || desktop/app/traer-assets.sh
 }
-app_linux() { app_assets && (cd desktop/app && go build -tags desktop,production,webkit2_41 -o ../../$APP/lazul .); }
+# libmediapipe va junto al ejecutable (la app la carga con dlopen). Si no se
+# puede traer (sin red), la app compila igual y usa la webview.
+app_mediapipe() {
+	desktop/app/traer-mediapipe.sh || { echo "aviso: sin libmediapipe; la app usará MediaPipe en la webview"; return 0; }
+	mkdir -p $APP && cp -u desktop/app/lib/libmediapipe.so $APP/
+}
+app_linux() { app_assets && app_mediapipe && (cd desktop/app && go build -tags desktop,production,webkit2_41 -o ../../$APP/lazul .); }
 app_windows() { app_assets && (cd desktop/app && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags desktop,production -ldflags '-H windowsgui' -o ../../$APP/lazul.exe .); }
 
 # app_copiar_win: deja lazul.exe y los scripts en %USERPROFILE%\Lazul.
@@ -432,6 +454,24 @@ app_e2e() {
 cmd_app() {
 	case ${1:-} in
 	compilar) paso app-linux app_linux && paso app-windows app_windows ;;
+	medir)
+		# ./dev app medir [clip] [segundos] [args de medir]: el motor nativo sin
+		# ventana sobre el clip en bucle a 30 fps (por defecto mano-siempre.mkv).
+		shift
+		local clip=${1:-prototipos/nativo/clips/mano-siempre.mkv} seg=${2:-45}
+		shift $(($# < 2 ? $# : 2))
+		app_assets && desktop/app/traer-mediapipe.sh || return 1
+		[ -f "$clip" ] || { echo "falta el clip $clip (no se versiona: prototipos/nativo/grabar-clip.sh)"; return 1; }
+		(cd desktop/app && go build -o ../../$APP/medir-nativo ./nativo/cmd/medir) || return 1
+		LAZUL_MEDIAPIPE=$RAIZ/desktop/app/lib/libmediapipe.so $APP/medir-nativo -clip "$clip" -segundos "$seg" "$@" 2>.dev/medir-nativo.log
+		;;
+	paquete)
+		# Lo que se instala en Linux: el ejecutable y libmediapipe al lado.
+		paso app-linux app_linux || return 1
+		[ -f $APP/libmediapipe.so ] || { echo "falta libmediapipe (desktop/app/traer-mediapipe.sh)"; return 1; }
+		tar -C $APP -cf - lazul libmediapipe.so | zstd -q -19 -T0 -f -o $APP/lazul-linux.tar.zst || return 1
+		echo "listo: $APP/lazul-linux.tar.zst ($(du -m $APP/lazul-linux.tar.zst | cut -f1) MB; libmediapipe sola: $(du -m $APP/libmediapipe.so | cut -f1) MB sin comprimir)"
+		;;
 	resumen) shift; go run ./desktop/cmd/resumen "$@" ;;
 	e2e) shift; app_e2e "$@"; local r=$?; hypr_fin; return $r ;;
 	win)

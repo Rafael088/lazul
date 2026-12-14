@@ -2,9 +2,10 @@
 id: dec-7tgj
 fecha: 2026-11-07
 temas: [gestos, arquitectura, linux]
-estado: aceptada
+estado: reemplazada
 autor: agente
 aceptada_el: 2026-11-07
+reemplazada_por: dec-st4s
 ---
 # Cámara en Linux por proceso aparte; MediaPipe sigue en la webview
 

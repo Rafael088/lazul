@@ -1,6 +1,9 @@
-// Indicador de Lazul: la cámara y MediaPipe aquí; todo lo demás (filtrar,
-// clasificar, emparejar, mandar) queda en Go. Los cuadros no salen de esta
-// página: a Go llegan puntos de manos y Pose. Por defecto solo se ve el indicador;
+// Indicador de Lazul. En Windows (y en Linux con -mediapipe webview) la
+// cámara y MediaPipe corren aquí; todo lo demás (filtrar, clasificar,
+// emparejar, mandar) queda en Go. Los cuadros no salen de esta página: a Go
+// llegan puntos de manos y Pose. En Linux, por defecto, MediaPipe corre en Go
+// (cfg.motor "nativo", dec-st4s) y esta página solo pinta el indicador y, si
+// se abre, la vista de la cámara. Por defecto solo se ve el indicador;
 // la vista de cámara se abre para acomodarse y se cierra al terminar.
 import { cuadrosEntrePose, mediaSuave, planearSiguienteCuadro } from "./rendimiento.mjs";
 import { SIGUE_BUSCA, estadoInicial, identificar, seguirCuadro } from "./seguimiento.mjs";
@@ -60,11 +63,17 @@ function mostrarIndicador(ind) {
   $("indicador-gesto").textContent = nota;
 }
 
-async function alternarAjuste(on = !vistaCamara) {
-  if (on === vistaCamara) return;
+// pintarAjuste pone la página en ajustes o en indicador sin avisar a Go (lo
+// usa también Go, que abre los ajustes con `lazul -ajustes`).
+function pintarAjuste(on) {
   vistaCamara = on;
   document.body.classList.toggle("camara", vistaCamara);
   $("ajuste").setAttribute("aria-hidden", vistaCamara ? "false" : "true");
+}
+
+async function alternarAjuste(on = !vistaCamara) {
+  if (on === vistaCamara) return;
+  pintarAjuste(on);
   if (hayGo()) {
     try { await go().VistaCamara(vistaCamara); } catch (e) { log("vista de cámara: " + e); }
   }
@@ -256,11 +265,13 @@ async function encender() {
   seguimiento = estadoInicial(); conocidas = []; busquedas = 0;
   $("camara").textContent = "Apagar cámara";
   try {
-    await cargarMediaPipe();
+    const nativo = cfg.motor === "nativo";
+    if (!nativo) await cargarMediaPipe();
     const err = await go().CamaraEncender();
     if (err) throw new Error(err);
     $("sincamara").textContent = "abriendo la cámara…";
-    if (cfg.camara === "proceso") await bucleProceso(gen);
+    if (nativo) await bucleNativo(gen);
+    else if (cfg.camara === "proceso") await bucleProceso(gen);
     else await bucleWebview(gen);
   } catch (e) {
     const msg = (e && e.message) || String(e);
@@ -276,6 +287,7 @@ async function apagar() {
   $("camara").textContent = "Encender cámara";
   const v = $("video");
   if (v.srcObject) { v.srcObject.getTracks().forEach((t) => t.stop()); v.srcObject = null; }
+  if (cfg && cfg.clip) { v.pause(); v.removeAttribute("src"); v.load(); }
   $("imagen").getContext("2d").clearRect(0, 0, 640, 480);
   puntos().clearRect(0, 0, 640, 480);
   $("sincamara").textContent = "cámara apagada";
@@ -304,15 +316,46 @@ async function bucleProceso(gen) {
   }
 }
 
+// Linux con MediaPipe nativo: Go abre la cámara y corre MediaPipe aunque esta
+// página no haga nada. Solo con la vista de cámara abierta se pide el último
+// cuadro (JPEG) con sus puntos en X-Puntos, para acomodarse.
+async function bucleNativo(gen) {
+  let seq = 0;
+  const ctx = $("imagen").getContext("2d");
+  $("video").style.display = "none";
+  log("MediaPipe nativo (en Go): la página solo pinta la vista");
+  while (gen === generacion) {
+    if (!vistaCamara) { await new Promise((r) => setTimeout(r, 300)); continue; }
+    const r = await fetch(`/camara/cuadro?despues=${seq}`, { cache: "no-store" });
+    if (gen !== generacion) return;
+    if (!r.ok) throw new Error(await r.text());
+    seq = +r.headers.get("X-Seq");
+    let pts = null;
+    try { pts = JSON.parse(r.headers.get("X-Puntos") || "null"); } catch {}
+    const bmp = await createImageBitmap(await r.blob());
+    $("sincamara").style.display = "none";
+    ctx.drawImage(bmp, 0, 0, 640, 480);
+    bmp.close();
+    if (pts) pintar(pts.manos || [], pts.cuerpo);
+  }
+}
+
 // Windows: la webview abre la cámara. Se usa un temporizador, no
 // requestVideoFrameCallback, para que siga dando cuadros con el indicador
-// solo (la vista de cámara oculta no debe parar los gestos).
+// solo (la vista de cámara oculta no debe parar los gestos) y con la ventana
+// escondida (segundo plano: Go le quita el frenado a WebView2). Con
+// LAZUL_CLIP (cfg.clip) reproduce el clip en bucle en vez de la cámara.
 async function bucleWebview(gen) {
   const video = $("video");
   $("imagen").style.display = "none";
-  const st = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 30 } }, audio: false });
-  if (gen !== generacion) { st.getTracks().forEach((t) => t.stop()); return; }
-  video.srcObject = st;
+  if (cfg.clip) {
+    video.src = "/prueba/clip"; video.loop = true; video.muted = true;
+    log("PRUEBA: clip en vez de la cámara");
+  } else {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 30 } }, audio: false });
+    if (gen !== generacion) { st.getTracks().forEach((t) => t.stop()); return; }
+    video.srcObject = st;
+  }
   await video.play();
   $("sincamara").style.display = "none";
   let ultimo = -1;
@@ -334,6 +377,12 @@ async function bucleWebview(gen) {
 function texto(id, t) { const el = $(id); if (el) el.textContent = t; }
 
 function pintarEstado(e) {
+  // Go puede abrir o cerrar los ajustes (lazul -ajustes, un permiso).
+  if (typeof e.ajustes === "boolean" && e.ajustes !== vistaCamara) pintarAjuste(e.ajustes);
+  const arr = e.arranque;
+  $("arranquefila").style.display = arr && arr.disponible ? "block" : "none";
+  if (arr && document.activeElement !== $("arranque")) $("arranque").checked = !!arr.encendido;
+  texto("arranqueestado", arr ? (arr.error || "") : "");
   const panel = e.panel || {};
 	modoEntradaPanel = panel.modo_entrada || "";
 	panelUltimo = panel;
@@ -424,6 +473,9 @@ async function main() {
   $("calibrarpanel").onclick = async () => texto("panelerror", await go().CalibrarPanel());
   $("capturarpanel").onclick = async () => texto("panelerror", await go().CapturarEsquinaPanel());
   $("iman").onchange = async () => texto("panelerror", await go().Iman($("iman").checked));
+  $("arranque").onchange = async () => texto("arranqueestado", await go().Arranque($("arranque").checked));
+  if (cfg.segundo_plano) texto("cerrar-ajuste", "Esconder");
+  if (window.runtime && window.runtime.EventsOn) window.runtime.EventsOn("lazul:vista", (on) => pintarAjuste(!!on));
   $("abrircodigo").onclick = () => go().AbrirCodigo();
   $("emparejar").onclick = async () => {
     $("emparejar").disabled = true;

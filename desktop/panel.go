@@ -91,6 +91,10 @@ type Panel struct {
 	// apagarlo. Es opcional: nil, el panel no toca la configuración del
 	// compositor.
 	Borde *Borde
+	// SinToques mueve el puntero (y pide al imán) pero nunca apoya un dedo
+	// ni pulsa el botón. Solo para medir sin nadie delante
+	// (LAZUL_PRUEBA_ACTIVO=puntero): un clip no debe tocar el escritorio.
+	SinToques bool
 
 	// apagado: el interruptor de la L. Mientras esté apagado Cuadro no toca
 	// nada (salvo para calibrar). NuevoPanel lo deja apagado.
@@ -577,7 +581,7 @@ func (p *Panel) aplicar(r gestures.ResultadoEmbrague, tMs int64, mover bool) {
 	}
 	p.Iman.Pedir(mover && (r.Dentro || r.Fase == gestures.EmbragueAgarrando))
 
-	if mover && p.tactilListo {
+	if mover && p.tactilListo && !p.SinToques {
 		if err := p.enviarToques(r, tMs); err != nil {
 			p.desactivarTactil(err)
 		}
@@ -585,7 +589,7 @@ func (p *Panel) aplicar(r gestures.ResultadoEmbrague, tMs int64, mover bool) {
 
 	// Con la pantalla táctil, el puntero solo anticipa dónde caerá el dedo:
 	// nunca pulsa el botón. En respaldo conserva el embrague anterior.
-	debePresionar := mover && !p.tactilListo && p.Puntero != nil && r.Fase == gestures.EmbragueAgarrando && r.ManosArmadas == 1
+	debePresionar := mover && !p.tactilListo && !p.SinToques && p.Puntero != nil && r.Fase == gestures.EmbragueAgarrando && r.ManosArmadas == 1
 	if debePresionar != p.presionado {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		err := p.Puntero.Button(ctx, debePresionar)

@@ -43,6 +43,9 @@ type Opciones struct {
 	Adelantar bool
 	// MDNS anuncia este equipo y deja buscar los demás en la red local.
 	MDNS bool
+	// Pantalla dice qué monitor controla el panel: agarrar captura ese y no
+	// el de la ventana con el foco. nil (o sin monitor) usa Capture.
+	Pantalla func() (platform.Display, bool)
 }
 
 // Destino es un receptor al que este equipo manda (lo emparejó con su código).
@@ -162,6 +165,9 @@ func NuevoNucleo(op Opciones) (*Nucleo, error) {
 	local := op.Sistema
 	if local.ActiveApp != nil {
 		local.ActiveApp = sinVentanaPropia{local.ActiveApp}
+	}
+	if d, ok := local.Screenshot.(platform.DisplayScreenshot); ok && op.Pantalla != nil {
+		local.Screenshot = capturaDelPanel{base: local.Screenshot, monitor: d, pantalla: op.Pantalla}
 	}
 	n.enr = &core.Enrutador{Local: local, Catalogo: &n.cat, Adelantar: op.Adelantar,
 		Yo: localsend.Dispositivo{Alias: op.Nombre, Version: "2.0", DeviceType: "desktop", Fingerprint: id.Huella.String(), Protocol: "https"}}
@@ -664,4 +670,19 @@ func (n *Nucleo) guardarDestinos() error {
 		return err
 	}
 	return os.Rename(tmp, n.rutaDestinos())
+}
+
+// capturaDelPanel captura el monitor que controla el panel (el que la persona
+// tiene delante al agarrar) y, si no se sabe, el de la ventana con el foco.
+type capturaDelPanel struct {
+	base     platform.Screenshot
+	monitor  platform.DisplayScreenshot
+	pantalla func() (platform.Display, bool)
+}
+
+func (c capturaDelPanel) Capture(ctx context.Context) (platform.Imagen, error) {
+	if d, ok := c.pantalla(); ok && d.Name != "" {
+		return c.monitor.CaptureDisplay(ctx, d)
+	}
+	return c.base.Capture(ctx)
 }

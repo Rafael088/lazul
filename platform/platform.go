@@ -47,6 +47,13 @@ type Screenshot interface {
 	Capture(ctx context.Context) (Imagen, error)
 }
 
+// DisplayScreenshot captura un monitor concreto (el que controla el panel en
+// el modo táctil), aunque la ventana con el foco esté en otro. Es opcional: un
+// Screenshot que no la tiene captura con Capture.
+type DisplayScreenshot interface {
+	CaptureDisplay(ctx context.Context, d Display) (Imagen, error)
+}
+
 // Clipboard lee y escribe texto en el portapapeles. El texto vuelve igual a
 // como se escribió: UTF-8 y saltos de línea "\n" (en Windows la
 // implementación convierte de y hacia "\r\n").

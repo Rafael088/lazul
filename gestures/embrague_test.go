@@ -34,6 +34,9 @@ func manoEnPanelApertura(x, y, tam, apertura float64) Mano {
 	m.Puntos[MeniqueMCP] = Punto{float32(cx + medio), float32(cy), 0}
 	m.Puntos[PulgarPunta] = Punto{float32(cx), float32(cy), 0}
 	m.Puntos[IndicePunta] = Punto{float32(cx + apertura*tam/math.Sqrt2), float32(cy), 0}
+	// El medio estirado una palma, como en el pellizco real (sin él, la mano
+	// se está cerrando en un puño y no apoya: cerrandoPuno).
+	m.Puntos[MedioPunta] = Punto{float32(cx), float32(cy + 3*medio), 0}
 	return m
 }
 

@@ -23,6 +23,9 @@ type Tactil struct {
 	// AlEvento, si está, recibe cada evento táctil reconocido (incluido el
 	// apagado por falta de mano) para que la ventana pinte el indicador.
 	AlEvento func(gestures.EventoTactil, time.Time)
+	// ArrancaActivo enciende el interruptor sin la L. Solo para medir sin
+	// nadie delante (LAZUL_PRUEBA_ACTIVO): la app real arranca apagada.
+	ArrancaActivo bool
 
 	mu sync.Mutex
 
@@ -114,7 +117,7 @@ func (t *Tactil) navegacion() platform.NavigationMode {
 func (t *Tactil) empezar(ahora time.Time) {
 	t.sesion = ahora.Format("20060102-150405.000")
 	t.enUso = true
-	t.est = gestures.NuevoEstadoTactil(false, t.ajustes())
+	t.est = gestures.NuevoEstadoTactil(t.ArrancaActivo, t.ajustes())
 	t.act, t.abierta, t.huboAccion = 0, false, false
 	t.latido, t.cuadros, t.conMano = ahora, 0, 0
 	t.Reg.Anotar(Linea{T: ahora, Tipo: TipoInicio, Sesion: t.sesion, Prueba: t.prueba})
@@ -303,7 +306,7 @@ func (t *Tactil) Parar(ahora time.Time) {
 	}
 	t.Reg.Anotar(Linea{T: ahora, Tipo: TipoFin, Sesion: t.sesion, Cuadros: t.cuadros, ConMano: t.conMano})
 	t.enUso = false
-	t.est = gestures.NuevoEstadoTactil(false, t.ajustes())
+	t.est = gestures.NuevoEstadoTactil(t.ArrancaActivo, t.ajustes())
 }
 
 // Prueba activa el trabajo normal: se reconocen y registran gestos, pero no

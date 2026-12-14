@@ -2,7 +2,7 @@
 // positivos. Por defecto mide las reales (fixtures/gestos) y las sintéticas
 // (gestures/testdata/sinteticas), cada una por su lado.
 //
-//	./dev replay [-dir D1,D2] [-v] [-sostener-l MS] [-barrer] [-tactil] [-toques] [-pantalla]
+//	./dev replay [-dir D1,D2] [-v] [-sostener-l MS] [-barrer] [-tactil] [-toques] [-pantalla] [-agarre]
 package main
 
 import (
@@ -23,14 +23,15 @@ func main() {
 	tactil := flag.Bool("tactil", false, "mide modo táctil: L, scroll, zoom y barrido")
 	toques := flag.Bool("toques", false, "mide los toques de fixtures/pellizco: embrague y ToquesDe")
 	pantalla := flag.Bool("pantalla", false, "mide los tres dedos (cambiar de pantalla): disparos e intentos por motivo")
+	agarre := flag.Bool("agarre", false, "mide agarrar y soltar en el modo táctil (puño sin dedo apoyado) en fixtures/gestos y fixtures/pellizco")
 	sostenerL := flag.Int64("sostener-l", gestures.AjustesPorDefecto.SostenerL, "ms que se sostiene la L para activar")
 	barrer := flag.Bool("barrer", false, "mide la L con varios tiempos de sostén (200 a 800 ms)")
 	flag.Parse()
-	if n := cuantas(*tactil, *toques, *pantalla); n > 1 {
-		fmt.Fprintln(os.Stderr, "error: -tactil, -toques y -pantalla miden cosas distintas; elige una")
+	if n := cuantas(*tactil, *toques, *pantalla, *agarre); n > 1 {
+		fmt.Fprintln(os.Stderr, "error: -tactil, -toques, -pantalla y -agarre miden cosas distintas; elige una")
 		os.Exit(2)
 	}
-	if *pantalla && *dirs == dirsPredeterminados {
+	if (*pantalla || *agarre) && *dirs == dirsPredeterminados {
 		*dirs = "fixtures/gestos,fixtures/pellizco"
 	}
 	if *tactil && *dirs == dirsPredeterminados {
@@ -53,7 +54,9 @@ func main() {
 			fmt.Printf("%s: sin grabaciones (se graban con ./dev grabar, tarea cotejo-x2hyu0)\n", dir)
 			continue
 		}
-		if *pantalla {
+		if *agarre {
+			informeAgarre(dir, gs, *detalle, *barrer)
+		} else if *pantalla {
 			informePantalla(dir, gs, *detalle)
 		} else if *toques {
 			informeToques(dir, gs, *detalle)
@@ -62,7 +65,7 @@ func main() {
 		} else {
 			informe(dir, gs, aj, *detalle)
 		}
-		if *barrer && !*tactil && !*toques && !*pantalla {
+		if *barrer && !*tactil && !*toques && !*pantalla && !*agarre {
 			barrido(gs, aj)
 		}
 	}
@@ -290,5 +293,50 @@ func barrido(gs []gestures.Grabacion, aj gestures.Ajustes) {
 		}
 		v := m.PorGesto[lazulv1.Gesto_GESTO_ACTIVAR]
 		fmt.Printf("    %4d ms → %d/%d · %d\n", ms, v[0], v[1], falsas)
+	}
+}
+
+// informeAgarre: agarrar y soltar del modo táctil. En las tomas que no piden
+// agarrar ni soltar, todo agarre es falso. Con -barrer prueba varios sostenes
+// del puño.
+func informeAgarre(dir string, gs []gestures.Grabacion, detalle, barrer bool) {
+	aj := gestures.AjustesAgarrePorDefecto
+	m, rs, err := gestures.MedirAgarre(gs, aj)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return
+	}
+	fmt.Printf("%s: %d tomas · puño sostenido %d ms sin dedo apoyado\n", dir, len(gs), aj.SostenerPuno)
+	if m.Agarrar[1]+m.Soltar[1] > 0 {
+		fmt.Printf("  aciertos: AGARRAR %d/%d · SOLTAR %d/%d · dedo apoyado antes de agarrar en %d de %d agarres\n",
+			m.Agarrar[0], m.Agarrar[1], m.Soltar[0], m.Soltar[1], m.ToqueAntes, m.Agarrar[0])
+	}
+	clases := make([]string, 0, len(m.PorClase))
+	for c := range m.PorClase {
+		clases = append(clases, c)
+	}
+	sort.Strings(clases)
+	var partes []string
+	for _, c := range clases {
+		v := m.PorClase[c]
+		partes = append(partes, fmt.Sprintf("%s %d/%d", c, v[0], v[1]))
+	}
+	fmt.Printf("  AGARRES FALSOS %d en %d tomas sin agarrar · por clase (falsos/tomas): %s\n", m.Falsos, m.Negativas, strings.Join(partes, " · "))
+	if detalle {
+		for _, r := range rs {
+			if !r.Acierto() {
+				fmt.Printf("  falla %s: esperaba %s, salió %v\n", r.Archivo, nombre(r.Esperado), r.Emitidos)
+			}
+		}
+	}
+	if !barrer {
+		return
+	}
+	fmt.Println("  sostén del puño → agarres · soltares · falsos · dedo apoyado antes")
+	for ms := int64(300); ms <= 1200; ms += 100 {
+		a := aj
+		a.SostenerPuno = ms
+		m, _, _ := gestures.MedirAgarre(gs, a)
+		fmt.Printf("    %4d ms → %d/%d · %d/%d · %d · %d\n", ms, m.Agarrar[0], m.Agarrar[1], m.Soltar[0], m.Soltar[1], m.Falsos, m.ToqueAntes)
 	}
 }
